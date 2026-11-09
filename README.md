@@ -1,18 +1,104 @@
-<div dir="rtl">
-
 # lumen-book-agent
 
-ایجنت دستیار مطالعه کتاب برای پلتفرم آموزشی نشر خوش‌خوان (پروژه درسی گروه lumen، دانشگاه علم و صنعت).
+A study-assistant agent for the Persian textbooks of Khoshkhan Publishing (a course project of the lumen team, Iran University of Science and Technology).
 
-دانش‌آموز درباره یک کتاب مشخص سؤال می‌پرسد و ایجنت فقط بر اساس همان کتاب جواب می‌دهد و صفحه منبع را هم می‌گوید.
+A student asks a question about one specific book. The agent answers only from that book and names the source page.
 
-## وضعیت
+> **First time in this repo?** Read this file, then the design notes: every decision D1-D51 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
 
-در مرحله طراحی. هنوز کدی نوشته نشده است. سند طراحی فعلاً بیرون از این ریپو نگه داشته می‌شود.
+## Status
 
-## نکات امنیتی
+| Part | State | Decisions |
+|---|---|---|
+| PDF text extraction (`app/ingest.py`) | done, tested | D36 |
+| Layer 1 cleaning and layer 2 search tokens (`app/analysis/`) | done, tested | D39 to D45 |
+| Book structure and `book.md` (`app/markdown.py`) | done, tested | D46 |
+| Chunker (`app/chunker.py`) | done, tested. Open: parent-child retrieval and LLM context sentence | D47 to D51 |
+| **Search (BM25) and the agent tool** | **next step** | section 5.2 |
+| Agent loop, API, Docker | not started | sections 3, 5.4, 5.5 |
 
-- فایل `.env` و کلیدهای API هرگز commit نمی‌شوند. فقط `.env.example` در ریپو است.
-- PDF کتاب‌ها حق نشر دارند و commit نمی‌شوند. فقط فایل‌های تست کوچک و آزاد در `tests/fixtures/` مجازند.
+The phases and the acceptance gate of each phase are in section 7 of the design document.
 
-</div>
+## Data flow
+
+```
+SAMPLE/<book>.pdf
+   |  app/ingest.py       extraction: right-to-left order, ligatures, doubled letters (fake bold),
+   v                      size and bold of every line
+data/books/<book>/pages.json      clean text of each page   (layer 1: app/analysis/pipeline.clean)
+   |
+   |  app/markdown.py     headings from bold + size relative to the body text of the same book
+   v
+data/books/<book>/book.md         text with # headings and <!-- page N | printed M --> markers
+data/books/<book>/structure.json  outline of headings (level, page, text)
+   |
+   |  app/chunker.py      chunk border = heading; paragraph > sentence > word inside a section;
+   v                      350 tokens + 64 overlap each side, real tokenizer, whole text < 505
+data/books/<book>/chunks.json     text, core, search_text (heading path + text), pages, tokens
+   |
+chunks -> search (BM25; layer 2: pipeline.query_tokens) -> agent
+```
+
+The two layers of text analysis (D39, D44):
+- **Layer 1 (`clean`)**: the text that is stored and shown to the student. Unicode and punctuation normalisation that never changes the meaning.
+- **Layer 2 (`search_tokens`)**: the BM25 tokens. Always applied on the output of layer 1 (`query_tokens(q) = search_tokens(clean(q))`), so that how a student types a word gives the same tokens as how the book writes it. Stemming uses shekar, but unifying alef/hamza/heh happens **after** stemming, because shekar's stemmer only accepts stems that are in its vocabulary.
+
+## Running
+
+```bash
+uv sync                                              # Python 3.12 environment with uv
+cp .env.example .env                                 # fill in the key yourself (.env is never committed)
+
+uv run python -m app.ingest SAMPLE/*.pdf             # pages.json
+uv run python -m app.markdown SAMPLE/*.pdf           # book.md and structure.json
+uv run python scripts/outline_check.py               # compare headings with the book's own contents page
+uv run python -m app.chunker                         # chunks.json (needs the tokenizer file, see below)
+uv run pytest                                        # all tests (about 30 seconds)
+```
+
+Review scripts (output goes to `data/review/`):
+
+| Script | What it does |
+|---|---|
+| `scripts/outline_check.py` | Headings found in each book and how many entries of its contents page they match. **The first thing to run for a new book** |
+| `scripts/clean_report.py` | What each step of layer 1 changed, with samples |
+| `scripts/make_text_review.py` | 5 random pages of each book for eyeball review |
+| `scripts/check_llm.py` | Does the LLM key in `.env` work (standard library only; the key is never printed) |
+
+The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERTa, shared by `multilingual-e5-small` and `BGE-M3`). Download it once (about 17 MB; `models/` is not in git):
+
+```bash
+mkdir -p models/e5-small && curl -L -o models/e5-small/tokenizer.json \
+  https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/tokenizer.json
+```
+
+`tests/test_books.py` needs the PDFs in `SAMPLE/` (not in git) and is skipped without them.
+
+## Code rules that matter
+
+- **Generic for any book.** The four sample PDFs are only for testing. There is no fixed font size or page number in the code; every rule is measured against the body text of the same book. The label words ("فصل", "گفتار", "درس") and the list of box titles (فعالیت, کاردرکلاس...) are at the top of `app/markdown.py` and can be changed for another publisher. Check every new rule on a book it was not tuned on.
+- **Judge Persian text with tests, not by eye.** Half-spaces, invisible marks and Arabic letter forms cannot be seen in a terminal. In Python files write invisible characters (such as the half-space `U+200C`) as escapes (`"\u200c"`); some tools turn an escape into the invisible character itself.
+- **Any change that alters the stored text must raise `ANALYSIS_VERSION`** (`app/analysis/pipeline.py`, currently 4), and `pages.json` must be rebuilt.
+- **Handle shekar with care.** Its `WordSpacingNormalizer`, `VerbalSpacingNormalizer` and ya normalizer broke correct words ("یکی از", "در گذشته", "به‌یاد"), so they were dropped and a restricted version of our own in `app/analysis/filters.py` replaced them (D43). `tests/test_clean.py` locks these cases.
+- **MathType symbols** (physics and chemistry formulas) are Private Use characters in the PDF. Their conversion table is `PUA_MAP` in `filters.py` (D41). A meaningful symbol is never dropped; the test `test_no_unknown_mathtype_symbols` fails when it meets a new one.
+- **Fake bold.** Some books (physics) print a text twice on top of itself, so every letter comes out doubled. `ingest` removes a letter printed exactly on top of an equal letter (at most 0.3 pt apart; measured on the physics book only). Measure again for another publisher.
+
+## Known problems (so nobody has to rediscover them)
+
+- Formulas are scrambled in the PDF and stay that way for now (D9).
+- In the physics book 6 equation numbers have reversed brackets, like `)3-3(`. Minor, not fixed.
+- The line order in `pages.json` is the order of the PDF, so box titles sometimes come last on a page. Only `book.md` puts headings where they sit on the page; its body text still has the PDF order.
+- The stemmer misses a few cases, recorded as `xfail` in `tests/test_tokens.py`: glued "بزرگتر" vs "بزرگ‌تر", "گیاهان" vs "گیاه", "معادلات" vs "معادله", "شیمیایی" vs "شیمی", "مسئله" vs "مساله". Dense search (phase 3) is expected to cover them.
+- `ingest` does not report how many doubled letters it removed, so for a new publisher there is no way to tell whether the 0.3 pt limit was right.
+- Chunks: the overlap is whole paragraphs, then whole sentences; it goes down to words (so it can start or end in the middle of a sentence) only when not even one sentence fits in 64 tokens. About 3% of the overlaps are under 16 tokens because the sentence before the border is long. Text after a box lands under the box heading because the end of a box is unknown. `kind=front/back` (cover, glossary) is not implemented.
+- Docling and Marker were not tried for building `book.md` (only `pymupdf4llm` was tried; it reversed the Persian word order and broke "لا", see D47).
+
+## Security
+
+- `.env` and API keys are never committed. Only `.env.example` (variable names, no values) is in the repo. Do not print the key value or put it in reports.
+- The book PDFs are copyrighted and are not committed (`SAMPLE/`, `data/` and `*.pdf` are in `.gitignore`). Only small free test files in `tests/fixtures/` are allowed.
+
+## Working together
+
+- Commit and push only with the owner's permission. So far all commits are local only.
+- Decisions are taken step by step with the owner and recorded in the decision table. Do not pick between options silently.

@@ -22,13 +22,13 @@ def line(text, size=BODY, bold=False, y=100.0, rel_y=0.5, block=0):
     [
         (dict(text="حواس", size=28, bold=True), 1),
         (dict(text="فصل ۲", size=24, bold=True), 1),
-        (dict(text="گفتار ۱ گیرنده‌های حسی", size=20, bold=True), 2),
+        (dict(text="گفتار ۱ گیرنده\u200cهای حسی", size=20, bold=True), 2),
         (dict(text="درس", size=21, bold=True), 2),
         (dict(text="1-2 قانون کولن", size=11, bold=True), 2),  # numbered sections set smaller than the body
-        (dict(text="کار گیرنده‌های حسی", size=14, bold=True), 3),
-        (dict(text="فعّالیت 1", size=16, bold=True), 4),
+        (dict(text="کار گیرنده\u200cهای حسی", size=14, bold=True), 3),
+        (dict(text="فع\u0651الیت 1", size=16, bold=True), 4),
         (dict(text="کار در کلاس", size=13, bold=True), 4),  # a box title, smaller than the body
-        (dict(text="آیا می‌دانید", size=15, bold=True), 4),
+        (dict(text="آیا می\u200cدانید", size=15, bold=True), 4),
         (dict(text="پیوند با صنعت", size=15, bold=True), 4),
     ],
 )
@@ -39,9 +39,9 @@ def test_heading_levels(kwargs, level):
 @pytest.mark.parametrize(
     "kwargs",
     [
-        dict(text="گیرنده‌ها سازش پیدا می‌کنند"),  # not bold
+        dict(text="گیرنده\u200cها سازش پیدا می\u200cکنند"),  # not bold
         dict(text="پاسخ:", bold=True),  # a label, not a title
-        dict(text="این یک جمله کامل است که با نقطه تمام می‌شود.", bold=True),
+        dict(text="این یک جمله کامل است که با نقطه تمام می\u200cشود.", bold=True),
         dict(text="یک دو سه چهار پنج شش هفت هشت نه ده یازده دوازده سیزده", bold=True),  # a whole bold paragraph
         dict(text="+", bold=True),
         dict(text="c__", bold=True),
@@ -62,9 +62,9 @@ def test_book_md_levels_headings_and_page_marker():
     page = [
         line("فصل ۲", size=24, bold=True, y=60, block=1),
         line("حواس", size=28, bold=True, y=90, block=2),
-        line("گفتار ۱ گیرنده‌های حسی", size=20, bold=True, y=150, block=3),
+        line("گفتار ۱ گیرنده\u200cهای حسی", size=20, bold=True, y=150, block=3),
         line("متن اول.", y=200, block=4),
-        line("کار گیرنده‌ها", bold=True, y=250, block=5),
+        line("کار گیرنده\u200cها", bold=True, y=250, block=5),
         line("متن دوم.", y=280, block=6),
     ]
     # Six pages whose printed number is the PDF page + 19 (page 1 is printed "20").
@@ -72,8 +72,8 @@ def test_book_md_levels_headings_and_page_marker():
     text = md(pages)
     assert "<!-- page 1 | printed 20 -->" in text
     assert "# فصل ۲ حواس" in text  # the two lines of the chapter title become one heading
-    assert "## گفتار ۱ گیرنده‌های حسی" in text
-    assert "### کار گیرنده‌ها" in text
+    assert "## گفتار ۱ گیرنده\u200cهای حسی" in text
+    assert "### کار گیرنده\u200cها" in text
     assert "\n20\n" not in text  # the page number is not text
 
 
@@ -99,8 +99,8 @@ def test_running_header_and_page_number_are_dropped():
 
 
 def test_box_title_repeated_at_page_top_is_kept():
-    pages = [[line("آیا می‌دانید", size=15, bold=True, rel_y=0.05, y=40), line("متن.", y=200, block=1)] for _ in range(5)]
-    assert md(pages).count("آیا می‌دانید") == 5
+    pages = [[line("آیا می\u200cدانید", size=15, bold=True, rel_y=0.05, y=40), line("متن.", y=200, block=1)] for _ in range(5)]
+    assert md(pages).count("آیا می\u200cدانید") == 5
 
 
 @pytest.mark.parametrize(

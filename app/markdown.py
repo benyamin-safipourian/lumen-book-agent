@@ -27,6 +27,7 @@ from collections import Counter
 from pathlib import Path
 
 from app.analysis.pipeline import clean
+from app.book_format import heading_line, page_marker
 from app.ingest import extract_book_lines, lines_to_text
 
 ZWNJ = chr(0x200C)
@@ -341,10 +342,9 @@ def render(book: dict) -> str:
     for p in book["pages"]:
         if p["toc"]:
             continue
-        printed = f" | printed {p['printed']}" if p["printed"] else ""
-        out.append(f"<!-- page {p['page']}{printed} -->")
+        out.append(page_marker(p["page"], p["printed"]))
         for i in p["items"]:
-            out.append(("#" * i["heading"] + " " + i["text"]) if "heading" in i else i["text"])
+            out.append(heading_line(i["heading"], i["text"]) if "heading" in i else i["text"])
     return "\n\n".join(out) + "\n"
 
 
