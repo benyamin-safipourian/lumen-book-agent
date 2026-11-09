@@ -36,6 +36,19 @@ CREATE TABLE IF NOT EXISTS chunks (
 CREATE INDEX IF NOT EXISTS chunks_book ON chunks(book_id);
 """
 BOOK_ID = re.compile(r"^[A-Za-z0-9_]+$")  # it becomes part of a table name
+# The layout of the database (tables, names of the FTS tables). Raise it when that changes:
+# a database with another number is wiped and rebuilt by app.index (PRAGMA user_version).
+# 1 = fts_<id>, 2 = fts_<hex of the id>
+SCHEMA_VERSION = 2
+
+
+def _wipe(con: sqlite3.Connection) -> None:
+    """Drop every table: the database is only a copy of the chunks and can be rebuilt."""
+    for name, sql in con.execute("SELECT name, sql FROM sqlite_master WHERE type = 'table'").fetchall():
+        if sql and sql.startswith("CREATE VIRTUAL TABLE"):
+            con.execute(f'DROP TABLE "{name}"')  # also drops the shadow tables of the FTS table
+    for (name,) in con.execute("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'").fetchall():
+        con.execute(f'DROP TABLE "{name}"')
 
 
 def _fts(book_id: str) -> str:
@@ -79,7 +92,12 @@ class SqliteBM25:
         data = json.loads((book_dir / "chunks.json").read_text(encoding="utf-8"))
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.db_path)) as con:
+            if con.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                log.warning("%s has another layout: rebuilding it (reload the other books too)", self.db_path)
+                _wipe(con)
+                con.commit()
             con.executescript(SCHEMA)
+            con.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             row = con.execute(
                 "SELECT source_sha256, chunker_version, analysis_version FROM books WHERE book_id = ?", (book_id,)
             ).fetchone()
@@ -115,9 +133,13 @@ class SqliteBM25:
         con = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
         try:
             con.execute("SELECT 1 FROM books LIMIT 0")
+            version = con.execute("PRAGMA user_version").fetchone()[0]
         except sqlite3.Error as error:  # an empty file, or not a database at all
             con.close()
             raise BookNotLoaded(f"{self.db_path} is empty or damaged ({error}): run `python -m app.index`") from error
+        if version != SCHEMA_VERSION:
+            con.close()
+            raise BookNotLoaded(f"{self.db_path} was made by an older version: run `python -m app.index`")
         return con
 
     def books(self) -> list[str]:

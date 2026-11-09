@@ -1,0 +1,191 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>جست‌وجو در کتاب</title>
+<style>
+  :root {
+    --bg: #f6f5f1; --card: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e1da;
+    --accent: #1f6f5c; --accent-ink: #ffffff; --mark: #ffe58a; --soft: #eef4f1; --danger: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #17181a; --card: #202225; --ink: #ececee; --muted: #9a9aa2; --line: #33353a;
+      --accent: #5cc0a5; --accent-ink: #10201b; --mark: #6b5a12; --soft: #1d2a26; --danger: #ff8a80;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font-family: "Vazirmatn", "Vazir", "IRANSans", Tahoma, "Segoe UI", system-ui, sans-serif;
+    line-height: 1.9; font-size: 16px;
+  }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--muted); margin: 0 0 20px; font-size: 14px; }
+  form {
+    display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: stretch;
+    background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px;
+  }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; grid-column: 1 / -1; }
+  select, input[type="search"], input[type="number"], button {
+    font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 10px;
+    padding: 8px 12px; background: var(--bg);
+  }
+  input[type="search"] { width: 100%; background: var(--card); font-size: 17px; }
+  select { min-width: 180px; flex: 1; }
+  input[type="number"] { width: 84px; }
+  button { cursor: pointer; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 700; padding: 8px 22px; }
+  button:focus-visible, input:focus-visible, select:focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+  label { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 14px; }
+  #status { margin: 18px 4px 10px; color: var(--muted); font-size: 14px; min-height: 22px; }
+  #status.error { color: var(--danger); font-weight: 700; }
+  .tokens { display: inline-flex; flex-wrap: wrap; gap: 4px; vertical-align: middle; }
+  .tokens span { background: var(--soft); border-radius: 6px; padding: 0 8px; color: var(--ink); }
+  article { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; margin: 0 0 12px; }
+  .head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 14px; color: var(--muted); }
+  .rank { background: var(--accent); color: var(--accent-ink); border-radius: 999px; min-width: 28px; height: 28px; display: inline-grid; place-items: center; font-weight: 700; }
+  .path { font-weight: 700; color: var(--ink); }
+  .path i { color: var(--muted); font-style: normal; padding: 0 4px; }
+  .body { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+  mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 2px; }
+  .overlap { color: var(--muted); }
+  details { margin-top: 8px; font-size: 14px; color: var(--muted); }
+  summary { cursor: pointer; }
+  .empty { text-align: center; color: var(--muted); padding: 32px 0; }
+  @media (max-width: 520px) { form { grid-template-columns: 1fr; } main { padding-top: 16px; } }
+</style>
+</head>
+<body>
+<main>
+  <h1>جست‌وجو در کتاب</h1>
+  <p class="sub">امتحان BM25 روی تکه‌های کتاب. فقط روی همین کامپیوتر اجرا می‌شود.</p>
+
+  <form id="form" autocomplete="off">
+    <input id="q" type="search" placeholder="سؤال را بنویسید…" aria-label="سؤال" required>
+    <button class="primary" type="submit">جست‌وجو</button>
+    <div class="row">
+      <select id="book" aria-label="کتاب"></select>
+      <label>تعداد نتیجه <input id="k" type="number" min="1" max="20" value="6"></label>
+    </div>
+  </form>
+
+  <div id="status" role="status" aria-live="polite"></div>
+  <section id="results"></section>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const status = $("status"), results = $("results");
+
+function remember(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
+function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
+
+function pagesText(pages) {
+  if (!pages.length) return "";
+  return pages.length === 1 ? `صفحه ${pages[0]}` : `صفحه ${pages[0]} تا ${pages[pages.length - 1]}`;
+}
+
+// Put <mark> around the words the question found, without ever inserting HTML.
+function fill(node, text, marks) {
+  node.textContent = "";
+  if (!marks.length) { node.append(text); return; }
+  const escaped = marks.sort((a, b) => b.length - a.length).map((m) => m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  for (const part of text.split(new RegExp("(" + escaped.join("|") + ")"))) {
+    if (marks.includes(part)) { const m = document.createElement("mark"); m.textContent = part; node.append(m); }
+    else node.append(part);
+  }
+}
+
+function card(hit) {
+  const el = document.createElement("article");
+  const head = document.createElement("div"); head.className = "head";
+  const rank = document.createElement("span"); rank.className = "rank"; rank.textContent = hit.rank;
+  const path = document.createElement("span"); path.className = "path";
+  hit.path.forEach((title, i) => {
+    if (i) { const sep = document.createElement("i"); sep.textContent = "›"; path.append(sep); }
+    path.append(title);
+  });
+  const meta = document.createElement("span"); meta.textContent = `${pagesText(hit.pages)} · امتیاز ${hit.score}`;
+  head.append(rank, path, meta);
+
+  const body = document.createElement("p"); body.className = "body";
+  fill(body, hit.core, hit.marks);
+
+  const more = document.createElement("details");
+  const summary = document.createElement("summary"); summary.textContent = "متنی که به مدل داده می‌شود (با هم‌پوشانی)";
+  const full = document.createElement("p"); full.className = "body";
+  const start = hit.text.indexOf(hit.core);
+  if (start >= 0) {
+    const left = hit.text.slice(0, start), right = hit.text.slice(start + hit.core.length);
+    const a = document.createElement("span"); a.className = "overlap"; a.textContent = left;
+    const b = document.createElement("span"); fill(b, hit.core, hit.marks);
+    const c = document.createElement("span"); c.className = "overlap"; c.textContent = right;
+    full.append(a, b, c);
+  } else full.textContent = hit.text;
+  const id = document.createElement("div"); id.textContent = hit.chunk_id; id.style.direction = "ltr"; id.style.textAlign = "right";
+  more.append(summary, full, id);
+
+  el.append(head, body, more);
+  return el;
+}
+
+async function search(push) {
+  const q = $("q").value.trim(), book = $("book").value, k = $("k").value || 6;
+  if (!q) return;
+  status.className = ""; status.textContent = "در حال جست‌وجو…";
+  const params = new URLSearchParams({ book, q, k });
+  if (push) history.replaceState(null, "", "?" + params);
+  remember("book", book);
+  let data;
+  try {
+    const response = await fetch("/api/search?" + params);
+    data = await response.json();
+    if (!response.ok) throw new Error(data.error || response.statusText);
+  } catch (error) {
+    results.textContent = ""; status.className = "error"; status.textContent = error.message;
+    return;
+  }
+  results.textContent = "";
+  status.textContent = "";
+  const line = document.createElement("span");
+  line.append(`${data.hits.length} نتیجه در ${data.ms} میلی‌ثانیه · توکن‌های سؤال: `);
+  const tokens = document.createElement("span"); tokens.className = "tokens";
+  data.tokens.forEach((t) => { const s = document.createElement("span"); s.textContent = t; tokens.append(s); });
+  line.append(tokens);
+  status.append(line);
+  if (!data.hits.length) {
+    const none = document.createElement("div"); none.className = "empty";
+    none.textContent = data.tokens.length ? "چیزی پیدا نشد." : "سؤال هیچ کلمه‌ی قابل جست‌وجویی ندارد.";
+    results.append(none);
+  }
+  data.hits.forEach((hit) => results.append(card(hit)));
+}
+
+async function init() {
+  const select = $("book");
+  try {
+    const response = await fetch("/api/books");
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error);
+    data.books.forEach((b) => {
+      const o = document.createElement("option"); o.value = b.id; o.textContent = `${b.title} (${b.id})`; select.append(o);
+    });
+  } catch (error) {
+    status.className = "error"; status.textContent = error.message; return;
+  }
+  const params = new URLSearchParams(location.search);
+  const wanted = params.get("book") || recall("book");
+  if ([...select.options].some((o) => o.value === wanted)) select.value = wanted;
+  if (params.get("k")) $("k").value = params.get("k");
+  if (params.get("q")) { $("q").value = params.get("q"); search(false); }
+  $("q").focus();
+}
+
+$("form").addEventListener("submit", (event) => { event.preventDefault(); search(true); });
+init();
+</script>
+</body>
+</html>

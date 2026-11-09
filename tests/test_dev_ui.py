@@ -1,0 +1,98 @@
+"""The search page for development (app/dev_ui.py): its two JSON endpoints and the page."""
+
+import json
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from http.server import ThreadingHTTPServer
+
+import pytest
+
+import app.dev_ui as ui
+from app.search.sqlite_bm25 import SqliteBM25
+from tests.test_search import MARKDOWN, make_book
+
+
+@pytest.fixture
+def server(tmp_path, monkeypatch):
+    structure = tmp_path / "shown" / "b1"
+    structure.mkdir(parents=True)
+    (structure / "structure.json").write_text(json.dumps({"outline": [{"text": "کتاب نمونه"}]}), encoding="utf-8")
+    monkeypatch.setattr(ui, "BOOKS", tmp_path / "shown")
+    engine = SqliteBM25(tmp_path / "lumen.db")
+    engine.load_book(make_book(tmp_path))
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), ui.make_handler(engine))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}"
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def get(base, path, **params):
+    url = base + path + ("?" + urllib.parse.urlencode(params) if params else "")
+    try:
+        with urllib.request.urlopen(url) as response:
+            return response.status, response.headers, response.read()
+    except urllib.error.HTTPError as error:
+        return error.code, error.headers, error.read()
+
+
+def get_json(base, path, **params):
+    status, headers, body = get(base, path, **params)
+    assert "application/json" in headers["Content-Type"]
+    return status, json.loads(body)
+
+
+def test_the_page_is_right_to_left_and_reads_the_two_endpoints(server):
+    status, headers, body = get(server, "/")
+    page = body.decode("utf-8")
+    assert status == 200 and "text/html" in headers["Content-Type"]
+    assert 'dir="rtl"' in page and "/api/books" in page and "/api/search" in page
+    assert "http://" not in page.replace("http://127", "")  # nothing is loaded from outside
+
+
+def test_books_have_a_title_or_their_id(server):
+    status, data = get_json(server, "/api/books")
+    assert status == 200 and data["books"] == [{"id": "b1", "title": "کتاب نمونه"}]
+
+
+def test_search_returns_hits_with_the_words_to_highlight(server):
+    status, data = get_json(server, "/api/search", book="b1", q="حلزون صدا", k=2)
+    assert status == 200 and 1 <= len(data["hits"]) <= 2
+    first = data["hits"][0]
+    assert first["rank"] == 1 and first["path"][-1] == "گفتار ۳ شنوایی" and first["pages"] == [6]
+    assert "حلزون" in first["marks"] and "حلزون" in first["core"]
+    assert data["tokens"] == ["حلزون", "صدا"] and data["ms"] >= 0
+
+
+def test_a_question_with_nothing_to_search_gives_no_hits_not_an_error(server):
+    status, data = get_json(server, "/api/search", book="b1", q="و در از")
+    assert status == 200 and data["hits"] == [] and data["tokens"] == []
+
+
+def test_k_is_limited_and_must_be_a_number(server):
+    status, data = get_json(server, "/api/search", book="b1", q="پیام", k=999)
+    assert status == 200 and len(data["hits"]) <= ui.MAX_K
+    assert get_json(server, "/api/search", book="b1", q="پیام", k="x")[0] == 400
+    assert get_json(server, "/api/search", book="b1", q="پیام", k=0)[0] == 200  # at least 1
+
+
+@pytest.mark.parametrize("params, status", [({"q": "پیام"}, 400), ({"book": "b1; drop", "q": "پیام"}, 400), ({"book": "nope", "q": "پیام"}, 404)])
+def test_wrong_requests_get_a_clear_error(server, params, status):
+    code, data = get_json(server, "/api/search", **params)
+    assert code == status and data["error"]
+
+
+def test_unknown_path_is_404(server):
+    assert get_json(server, "/api/other")[0] == 404
+
+
+def test_marked_words_use_the_same_tokens_as_the_search():
+    assert ui.marked_words("جانوران چشم‌های مرکب دارند.", {"جانور"}) == ["جانوران"]
+    assert ui.marked_words("هیچ چیز", {"جانور"}) == []
+
+
+def test_book_title_falls_back_to_the_id(tmp_path, monkeypatch):
+    monkeypatch.setattr(ui, "BOOKS", tmp_path)
+    assert ui.book_title("missing") == "missing"

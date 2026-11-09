@@ -4,7 +4,7 @@ A study-assistant agent for the Persian textbooks of Khoshkhan Publishing (a cou
 
 A student asks a question about one specific book. The agent answers only from that book and names the source page.
 
-> **First time in this repo?** Read this file, then the design notes: every decision D1-D53 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
+> **First time in this repo?** Read this file, then the design notes: every decision D1-D54 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
 
 ## Status
 
@@ -68,6 +68,7 @@ uv run python scripts/outline_check.py               # compare headings with the
 uv run python -m app.chunker                         # chunks.json (needs the tokenizer file, see below)
 uv run python -m app.index                           # load the chunks into data/lumen.db (SQLite, BM25)
 uv run python scripts/search.py C111216 "سازش گیرنده‌ها چه فایده‌ای دارد؟"   # try a question
+uv run python -m app.dev_ui                          # a web page to try the search: http://127.0.0.1:8000
 uv run pytest                                        # all tests (about 30 seconds)
 ```
 
@@ -78,6 +79,7 @@ Review scripts (output goes to `data/review/`):
 | `scripts/outline_check.py` | Headings found in each book and how many entries of its contents page they match. **The first thing to run for a new book** |
 | `scripts/clean_report.py` | What each step of layer 1 changed, with samples |
 | `scripts/make_text_review.py` | 5 random pages of each book for eyeball review |
+| `python -m app.dev_ui` | A page in the browser to try the search: pick a book, type a question, see the chunks with the found words marked, the pages, the heading path and the tokens of the question. Only listens on 127.0.0.1 (the books are copyrighted); development tool, not the product API |
 | `scripts/check_llm.py` | Does the LLM key in `.env` work (standard library only; the key is never printed) |
 
 The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERTa, shared by `multilingual-e5-small` and `BGE-M3`). It is `models/e5-small/tokenizer.json` (17 MB, MIT licence, committed).

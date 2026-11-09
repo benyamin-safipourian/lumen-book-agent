@@ -9,7 +9,8 @@ import sqlite3
 
 import pytest
 
-from app.chunker import Chunker, Config, chunks_file
+from app.analysis.pipeline import ANALYSIS_VERSION
+from app.chunker import CHUNKER_VERSION, Chunker, Config, chunks_file
 from app.search import BookNotLoaded, Hit, open_search
 from app.search.sqlite_bm25 import SqliteBM25, match_expression
 
@@ -210,3 +211,26 @@ def test_an_empty_or_damaged_database_is_book_not_loaded(tmp_path, content):
         engine.search("b1", "پیام")
     with pytest.raises(BookNotLoaded, match="app.index"):
         engine.books()
+
+
+def test_a_database_with_an_older_layout_is_rebuilt(tmp_path):
+    # What the first version wrote: the FTS table is named after the id, no user_version.
+    db = tmp_path / "lumen.db"
+    with sqlite3.connect(db) as con:
+        con.executescript(
+            "CREATE TABLE books (book_id TEXT PRIMARY KEY, source_sha256, chunker_version, analysis_version,"
+            " chunk_count, loaded_at);"
+            "CREATE TABLE chunks (chunk_id TEXT PRIMARY KEY, book_id TEXT, section, idx, path, pages, text, core, tokens);"
+            "CREATE VIRTUAL TABLE fts_b1 USING fts5(chunk_id UNINDEXED, tokens);"
+        )
+    engine = SqliteBM25(db)
+    with pytest.raises(BookNotLoaded, match="older version"):
+        engine.search("b1", "پیام")  # not "no such table"
+    book = make_book(tmp_path)
+    data = json.loads((book / "chunks.json").read_text(encoding="utf-8"))
+    with sqlite3.connect(db) as con:  # the old book is in the table, with the same hash as the new one
+        con.execute("INSERT INTO books VALUES ('b1', ?, ?, ?, 0, '')", (data["source_sha256"], CHUNKER_VERSION, ANALYSIS_VERSION))
+    assert engine.load_book(book) == "loaded"  # "unchanged" would leave the old tables in place
+    assert engine.search("b1", "حلزون")
+    with sqlite3.connect(db) as con:
+        assert con.execute("SELECT 1 FROM sqlite_master WHERE name = 'fts_b1'").fetchone() is None
