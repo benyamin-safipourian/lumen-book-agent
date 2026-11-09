@@ -1,0 +1,68 @@
+"""The analysis pipeline (D39–D42).
+
+Layer 1, ``clean``: tidies the extracted text without changing its meaning.
+Its output is stored and shown to students in quotes.
+
+Layer 2, search tokens: not written yet.
+"""
+
+from collections import Counter
+from difflib import SequenceMatcher
+
+from shekar.preprocessing.normalizers import AlphabetNormalizer, ArabicUnicodeNormalizer
+
+from app.analysis import filters
+
+ANALYSIS_VERSION = 1
+
+# Order matters: digit_tatweel must see the tatweel before anything else, and
+# presentation forms / control characters must be gone before shekar runs.
+# Only shekar's alphabet and Arabic-unicode normalizers are used; its word,
+# verb and ya spacing made too many mistakes on our books (D40, D43).
+CLEAN_STEPS = [
+    ("nfc", filters.nfc),
+    ("digit_tatweel", filters.digit_tatweel),
+    ("presentation_forms", filters.presentation_forms),
+    ("control_chars", filters.control_chars),
+    ("mathtype_symbols", filters.mathtype_symbols),
+    ("shekar_alphabet", AlphabetNormalizer()),
+    ("shekar_arabic_unicode", ArabicUnicodeNormalizer()),
+    ("verb_spacing", filters.verb_spacing),
+    ("heh_ye", filters.heh_ye),
+    ("heh_hamza", filters.heh_hamza),
+    ("punctuation_spacing", filters.punctuation_spacing),
+    ("persian_punctuation", filters.persian_punctuation),
+    ("letter_tatweel", filters.letter_tatweel),
+    ("spaces", filters.spaces),
+]
+
+
+def clean(text: str) -> str:
+    for _, step in CLEAN_STEPS:
+        text = step(text)
+    return text
+
+
+def _changed_words(before: str, after: str) -> list[tuple[str, str]]:
+    a, b = before.split(), after.split()
+    out = []
+    for op, i1, i2, j1, j2 in SequenceMatcher(None, a, b, autojunk=False).get_opcodes():
+        if op != "equal":
+            out.append((" ".join(a[i1:i2]), " ".join(b[j1:j2])))
+    return out
+
+
+def clean_with_report(text: str) -> tuple[str, Counter, dict[str, list[tuple[str, str]]]]:
+    """Like ``clean``, but also returns how many words each step changed and
+    the changes themselves (for review)."""
+    counts: Counter = Counter()
+    changes: dict[str, list[tuple[str, str]]] = {}
+    for name, step in CLEAN_STEPS:
+        new = step(text)
+        if new != text:
+            diff = _changed_words(text, new)
+            # A change inside whitespace only (e.g. a tab) still counts once.
+            counts[name] += max(len(diff), 1)
+            changes.setdefault(name, []).extend(diff)
+        text = new
+    return text, counts, changes

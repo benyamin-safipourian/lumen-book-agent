@@ -4,7 +4,7 @@ import json
 import random
 from pathlib import Path
 
-NAMES = {"C111216": "زیست‌شناسی ۲", "C111210": "شیمی ۲", "C111244": "فیزیک ۲", "C111211": "ریاضی ۲"}
+NAMES = {"C111216": "زیست‌شناسی ۲", "C111210": "شیمی ۲", "C111244": "فیزیک ۲", "C111214": "حسابان ۱"}
 
 
 def main() -> None:
@@ -15,7 +15,7 @@ def main() -> None:
         path = Path(f"data/books/{stem}/pages.json")
         if not path.exists():
             continue
-        pages = json.loads(path.read_text(encoding="utf-8"))
+        pages = json.loads(path.read_text(encoding="utf-8"))["pages"]
         pool = [p for p in pages[8:-2] if len(p["text"]) > 400]
         for p in sorted(rng.sample(pool, min(5, len(pool))), key=lambda p: p["page"]):
             text = p["text"][:1800] + ("\n…" if len(p["text"]) > 1800 else "")

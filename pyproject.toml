@@ -5,4 +5,5 @@ description = "Study-assistant agent for Khoshkhan books"
 requires-python = ">=3.12"
 dependencies = [
     "pymupdf>=2.1",
+    "shekar>=1.8.0",
 ]

@@ -12,16 +12,25 @@ are fixed here:
 3. Half-space: the books use HAIR SPACE (U+200A) where a ZWNJ belongs
    ("سال‌ها"). It is treated as a token boundary and written back as ZWNJ.
 
+After extraction every page goes through the clean layer of the analysis
+pipeline (app/analysis, D39-D43), and the cleaned text is what gets stored.
+
 Usage:
     uv run python -m app.ingest SAMPLE/C111216.pdf   # writes data/books/C111216/pages.json
+    uv run python -m app.ingest SAMPLE/*.pdf
+
+Output: {"analysis_version": N, "pages": [{"page": 1, "text": "..."}, ...]}
 """
 
 import json
 import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 import pymupdf
+
+from app.analysis.pipeline import ANALYSIS_VERSION, CLEAN_STEPS, clean_with_report
 
 HAIR_SPACE = " "
 ZWNJ = "‌"
@@ -120,17 +129,32 @@ def extract_pages(pdf_path: Path) -> list[str]:
         return [extract_page(page) for page in doc]
 
 
-def main() -> int:
-    if len(sys.argv) != 2:
-        print("usage: python -m app.ingest <book.pdf>")
-        return 1
-    pdf_path = Path(sys.argv[1])
-    pages = extract_pages(pdf_path)
+def ingest(pdf_path: Path) -> Path:
+    """Extract every page, run the clean layer on it and write pages.json."""
+    counts: Counter = Counter()
+    pages = []
+    for i, raw in enumerate(extract_pages(pdf_path)):
+        text, page_counts, _ = clean_with_report(raw)
+        counts.update(page_counts)
+        pages.append({"page": i + 1, "text": text})
     out_dir = Path("data/books") / pdf_path.stem
     out_dir.mkdir(parents=True, exist_ok=True)
-    out = [{"page": i + 1, "text": text} for i, text in enumerate(pages)]
-    (out_dir / "pages.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
-    print(f"{pdf_path.name}: {len(pages)} pages -> {out_dir / 'pages.json'}")
+    out_path = out_dir / "pages.json"
+    book = {"analysis_version": ANALYSIS_VERSION, "pages": pages}
+    out_path.write_text(json.dumps(book, ensure_ascii=False, indent=1), encoding="utf-8")
+    print(f"{pdf_path.name}: {len(pages)} pages -> {out_path}")
+    for name, _ in CLEAN_STEPS:
+        if counts[name]:
+            print(f"   {name}: {counts[name]}")
+    return out_path
+
+
+def main() -> int:
+    if len(sys.argv) < 2:
+        print("usage: python -m app.ingest <book.pdf> [<book.pdf> ...]")
+        return 1
+    for arg in sys.argv[1:]:
+        ingest(Path(arg))
     return 0
 
 
