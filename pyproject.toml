@@ -1,0 +1,8 @@
+[project]
+name = "lumen-book-agent"
+version = "0.1.0"
+description = "Study-assistant agent for Khoshkhan books"
+requires-python = ">=3.12"
+dependencies = [
+    "pymupdf>=2.1",
+]

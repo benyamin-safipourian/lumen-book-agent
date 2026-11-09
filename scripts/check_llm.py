@@ -44,7 +44,7 @@ def pick(env: dict, names: tuple) -> str | None:
 def main() -> int:
     env_path = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(__file__).resolve().parent.parent / ".env"
     if not env_path.is_file():
-        print(f"❌ فایل .env پیدا نشد: {env_path}")
+        print(f" فایل .env پیدا نشد: {env_path}")
         return 1
 
     env = load_env(env_path)
@@ -54,10 +54,10 @@ def main() -> int:
 
     missing = [label for label, value in (("کلید", key), ("base_url", base), ("مدل", model)) if not value]
     if missing:
-        print("❌ این‌ها در .env پیدا نشد: " + "، ".join(missing))
+        print(" این‌ها در .env پیدا نشد: " + "، ".join(missing))
         return 1
 
-    print("✅ کلید پیدا شد (نمایش داده نمی‌شود)")
+    print("کلید پیدا شد (نمایش داده نمی‌شود)")
     print(f"   سرویس: {base}")
     print(f"   مدل:   {model}")
     print(f"   سؤال:  {QUESTION}")
@@ -81,11 +81,11 @@ def main() -> int:
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", "replace")[:300].replace(key, "***")
         hints = {401: "کلید نامعتبر است.", 402: "اعتبار حساب تمام شده.", 404: "آدرس یا اسم مدل اشتباه است.", 429: "تعداد درخواست زیاد است؛ کمی صبر کنید."}
-        print(f"❌ خطای HTTP {error.code}. {hints.get(error.code, '')}")
+        print(f" خطای HTTP {error.code}. {hints.get(error.code, '')}")
         print(f"   پاسخ سرویس: {detail}")
         return 1
     except (urllib.error.URLError, TimeoutError) as error:
-        print(f"❌ اتصال به سرویس برقرار نشد: {getattr(error, 'reason', error)}")
+        print(f" اتصال به سرویس برقرار نشد: {getattr(error, 'reason', error)}")
         print("   اینترنت، فیلترینگ یا آدرس base_url را چک کنید.")
         return 1
     elapsed = time.monotonic() - start
@@ -93,12 +93,12 @@ def main() -> int:
     try:
         answer = data["choices"][0]["message"]["content"].strip()
     except (KeyError, IndexError, TypeError):
-        print("❌ پاسخ سرویس شکل غیرمنتظره دارد:")
+        print(" پاسخ سرویس شکل غیرمنتظره دارد:")
         print("   " + json.dumps(data, ensure_ascii=False)[:300])
         return 1
 
     usage = data.get("usage") or {}
-    print("✅ مدل جواب داد")
+    print(" مدل جواب داد")
     print(f"   جواب:  {answer}")
     print(f"   زمان:  {elapsed:.1f} ثانیه")
     print(f"   توکن:  ورودی {usage.get('prompt_tokens', '?')}، خروجی {usage.get('completion_tokens', '?')}")
