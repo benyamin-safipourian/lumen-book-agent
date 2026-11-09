@@ -49,7 +49,10 @@ _ZWNJ_SUFFIXES = {"ها", "های", "هایی", "ای", "ی", "تر", "ترین"
 # meaning in textbook questions and are kept.
 STOPWORDS_RAW = {
     "و", "در", "از", "به", "که", "است", "این", "آن", "را", "برای", "یا", "هم",
-    "با", "تا", "اما", "چون", "نیز", "اگر", "ها", "های",
+    "با", "تا", "اما", "چون", "نیز", "اگر",
+    # Suffixes written apart ("کتاب ها", "بزرگ ترین"). "تر" is not here: it is
+    # also a word ("wet").
+    "ها", "های", "ترین",
 }
 
 def _make_stemmer() -> Stemmer:

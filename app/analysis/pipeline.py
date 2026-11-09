@@ -16,7 +16,7 @@ from shekar.preprocessing.normalizers import AlphabetNormalizer, ArabicUnicodeNo
 from app.analysis import filters
 from app.analysis.tokens import search_tokens
 
-ANALYSIS_VERSION = 2
+ANALYSIS_VERSION = 3
 
 # Order matters: digit_tatweel must see the tatweel before anything else, and
 # presentation forms / control characters must be gone before shekar runs.
@@ -33,8 +33,9 @@ CLEAN_STEPS = [
     ("verb_spacing", filters.verb_spacing),
     ("heh_ye", filters.heh_ye),
     ("heh_hamza", filters.heh_hamza),
-    ("punctuation_spacing", filters.punctuation_spacing),
+    # "," and "?" become "،" and "؟" first, so the spacing step sees them.
     ("persian_punctuation", filters.persian_punctuation),
+    ("punctuation_spacing", filters.punctuation_spacing),
     ("letter_tatweel", filters.letter_tatweel),
     ("spaces", filters.spaces),
 ]
