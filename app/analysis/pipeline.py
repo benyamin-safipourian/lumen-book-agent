@@ -3,7 +3,9 @@
 Layer 1, ``clean``: tidies the extracted text without changing its meaning.
 Its output is stored and shown to students in quotes.
 
-Layer 2, search tokens: not written yet.
+Layer 2, ``search_tokens`` (app/analysis/tokens.py): simplified tokens used
+only for finding pages. ``query_tokens`` runs a student question through both
+layers, so questions and book text are processed identically.
 """
 
 from collections import Counter
@@ -12,8 +14,9 @@ from difflib import SequenceMatcher
 from shekar.preprocessing.normalizers import AlphabetNormalizer, ArabicUnicodeNormalizer
 
 from app.analysis import filters
+from app.analysis.tokens import search_tokens
 
-ANALYSIS_VERSION = 1
+ANALYSIS_VERSION = 2
 
 # Order matters: digit_tatweel must see the tatweel before anything else, and
 # presentation forms / control characters must be gone before shekar runs.
@@ -41,6 +44,11 @@ def clean(text: str) -> str:
     for _, step in CLEAN_STEPS:
         text = step(text)
     return text
+
+
+def query_tokens(question: str) -> list[str]:
+    """A student's question -> search tokens (layer 1, then layer 2)."""
+    return search_tokens(clean(question))
 
 
 def _changed_words(before: str, after: str) -> list[tuple[str, str]]:
