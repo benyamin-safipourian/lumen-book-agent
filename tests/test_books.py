@@ -42,3 +42,40 @@ def test_no_unknown_mathtype_symbols(book):
 def test_no_arabic_letter_forms(book):
     _, cleaned = book
     assert not any(re.search("[كيى]", page) for page in cleaned)
+
+
+# --- book.md (app/markdown.py) ---------------------------------------------
+
+from app.ingest import extract_book_lines  # noqa: E402
+from app.markdown import build_book, outline, render  # noqa: E402
+
+WORD = re.compile(r"[ء-يپچژکگی]{2,}")
+
+
+@pytest.fixture(scope="module", params=PDFS, ids=[p.stem for p in PDFS])
+def structure(request):
+    pages = extract_book_lines(request.param)
+    built = build_book(pages)
+    return pages, built, render(built)
+
+
+def test_book_has_chapters_and_sections(structure):
+    _, built, _ = structure
+    levels = [h["level"] for h in outline(built)]
+    assert levels.count(1) >= 3, "a book has at least three chapters"
+    assert any(level >= 2 for level in levels)
+
+
+def test_no_empty_heading(structure):
+    _, built, _ = structure
+    for h in outline(built):
+        assert h["text"].strip(), f"empty heading on page {h['page']}"
+
+
+def test_book_md_keeps_the_text(structure):
+    # Only the contents pages and the margins are left out, so nearly every
+    # word of the pages is still in book.md.
+    pages, _, md = structure
+    before = sum(len(WORD.findall(line["text"])) for lines in pages for line in lines)
+    after = len(WORD.findall(md))
+    assert 0.9 <= after / before <= 1.02, f"{after} words of {before}"

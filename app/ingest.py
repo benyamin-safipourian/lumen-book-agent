@@ -38,6 +38,14 @@ BIDI_CONTROLS = dict.fromkeys(map(ord, "‎‏‪‫‬‭‮⁦⁧⁨⁩"))
 RTL_LETTER = re.compile(r"[؀-ۿݐ-ݿﭐ-﷿ﹰ-﻿]")
 LTR_CHAR = re.compile(r"[0-9A-Za-z۰-۹٠-٩]")
 ZERO_WIDTH = 0.01
+# Two equal letters whose boxes differ by at most this many points on all four
+# edges are one letter printed twice (fake bold). Measured on the sample books:
+# real overprint is at distance 0, while the nearest honest repeat of a letter
+# is at least a point away.
+SAME_SPOT = 0.3
+# Two equal lines whose boxes differ by less than this many points are one line
+# printed twice.
+SAME_LINE = 0.5
 # Base letters only (no diacritics, tatweel or digits).
 ARABIC_LETTER = re.compile("[ء-غف-يٱ-ۓە]")
 
@@ -64,14 +72,16 @@ def _line_chars(line: dict) -> list[tuple[str, float, float]]:
     letters in swapped order, the first one with zero width. A real letter
     always has a width, so only the zero-width case is swapped back.
     """
+    # (char, x0, x1, y0, y1): the vertical edges are only used to spot overprint.
     chars = []
     for span in line["spans"]:
         for ch in span["chars"]:
-            chars.append((ch["c"], ch["bbox"][0], ch["bbox"][2]))
+            b = ch["bbox"]
+            chars.append((ch["c"], b[0], b[2], b[1], b[3]))
     out = []
     i = 0
     while i < len(chars):
-        c, x0, x1 = chars[i]
+        c, x0, x1, y0, y1 = chars[i]
         if (
             x1 - x0 < ZERO_WIDTH
             and ARABIC_LETTER.match(c)
@@ -81,15 +91,51 @@ def _line_chars(line: dict) -> list[tuple[str, float, float]]:
             nxt = chars[i + 1]
             # The "الله" ligature comes out as ا + ه(zero width) + ل + ل.
             if c == "ه" and i + 2 < len(chars) and nxt[0] == "ل" and chars[i + 2][0] == "ل":
-                out.append(("لله", min(x0, nxt[1]), max(x1, chars[i + 2][2])))
+                last = chars[i + 2]
+                out.append(("لله", min(x0, nxt[1]), max(x1, last[2]), min(y0, nxt[3]), max(y1, nxt[4])))
                 i += 3
                 continue
-            out.append((nxt[0] + c, min(x0, nxt[1]), max(x1, nxt[2])))
+            out.append((nxt[0] + c, min(x0, nxt[1]), max(x1, nxt[2]), min(y0, nxt[3]), max(y1, nxt[4])))
             i += 2
             continue
         out.append(chars[i])
         i += 1
-    return out
+    horizontal = abs(line.get("dir", (1.0, 0.0))[1]) < 0.1
+    if horizontal:
+        out = _drop_overprint(out)
+    return [(c, x0, x1) for c, x0, x1, _, _ in out]
+
+
+def _drop_overprint(chars: list[tuple]) -> list[tuple]:
+    """Remove letters that are printed twice in the same place (fake bold).
+
+    Some books fake bold by printing a span twice with a tiny shift, so every
+    letter comes out doubled ("ججررییاانن" for "جریان"). Two equal letters can
+    never really sit on top of each other, so the second one is dropped.
+
+    The test compares all four edges: in rotated text and in some table cells
+    every letter shares one box, and stacked brace pieces share only x.
+    Stacked marks (the dots of "...", the zeros of a fraction) are a few points
+    apart, so they stay.
+    """
+    kept = []
+    seen: dict[str, list[tuple]] = {}
+    for item in chars:
+        c, x0, x1, y0, y1 = item
+        width, height = x1 - x0, y1 - y0
+        if width >= ZERO_WIDTH and height > 0:
+            boxes = seen.setdefault(c, [])
+            if any(
+                abs(x0 - b0) <= SAME_SPOT
+                and abs(x1 - b1) <= SAME_SPOT
+                and abs(y0 - d0) <= SAME_SPOT
+                and abs(y1 - d1) <= SAME_SPOT
+                for b0, b1, d0, d1 in boxes
+            ):
+                continue
+            boxes.append((x0, x1, y0, y1))
+        kept.append(item)
+    return kept
 
 
 def _rtl_line(chars: list[tuple[str, float, float]]) -> str:
@@ -101,13 +147,35 @@ def _rtl_line(chars: list[tuple[str, float, float]]) -> str:
     return LTR_RUN.sub(lambda m: m.group(0)[::-1], text)
 
 
-def extract_page(page: pymupdf.Page) -> str:
+def _font_style(line: dict) -> tuple[float, bool]:
+    """Dominant font size of a line, and whether (almost) all of it is bold."""
+    sizes: Counter = Counter()
+    bold = total = 0
+    for span in line["spans"]:
+        n = sum(1 for ch in span["chars"] if not ch["c"].isspace())
+        if not n:
+            continue
+        sizes[round(span["size"])] += n
+        total += n
+        if "Bold" in span["font"] or span["flags"] & 16:
+            bold += n
+    if not total:
+        return 0.0, False
+    return float(sizes.most_common(1)[0][0]), bold / total >= 0.8
+
+
+def extract_lines(page: pymupdf.Page) -> list[dict]:
+    """Text lines of a page in file order, with the font style the PDF gives.
+
+    Each line is {"text", "size", "bold", "bbox", "block", "rel_y"}; "block" is
+    the index of the PDF block the line belongs to.
+    """
     lines = []
     # MuPDF's default clipping drops some formula glyphs (MathType symbols with
     # oversized boxes), so clip ourselves: skip only lines entirely off the page.
     flags = pymupdf.TEXTFLAGS_RAWDICT & ~pymupdf.TEXT_MEDIABOX_CLIP
     raw = page.get_text("rawdict", flags=flags)
-    for block in raw["blocks"]:
+    for b, block in enumerate(raw["blocks"]):
         for line in block.get("lines", []):
             if not pymupdf.Rect(line["bbox"]).intersects(page.rect):
                 continue
@@ -119,14 +187,57 @@ def extract_page(page: pymupdf.Page) -> str:
             text = _hair_spaces(text.translate(BIDI_CONTROLS))
             text = re.sub(r" {2,}", " ", text).strip()
             if text:
-                lines.append(text)
-        lines.append("")  # blank line between blocks
-    return re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip()
+                size, bold = _font_style(line)
+                lines.append(
+                    {
+                        "text": text,
+                        "size": size,
+                        "bold": bold,
+                        "bbox": tuple(line["bbox"]),
+                        "block": b,
+                        # Where the line sits on the page: 0 = top edge, 1 = bottom edge.
+                        "rel_y": (line["bbox"][1] + line["bbox"][3]) / 2 / page.rect.height,
+                    }
+                )
+    return [line for i, line in enumerate(lines) if not _is_overprinted(line, lines[max(0, i - 6) : i])]
+
+
+def _is_overprinted(line: dict, before: list[dict]) -> bool:
+    """True when the same line was already printed at the same place (fake bold).
+
+    The boxes must match almost exactly: a fraction's "0" over "0" has the same
+    text in two lines but they sit at different heights.
+    """
+    for other in before:
+        if other["text"] == line["text"] and all(
+            abs(a - b) <= SAME_LINE for a, b in zip(line["bbox"], other["bbox"])
+        ):
+            return True
+    return False
+
+
+def lines_to_text(lines: list[dict]) -> str:
+    """Plain page text: one line per text line, a blank line between blocks."""
+    out: list[str] = []
+    for i, line in enumerate(lines):
+        if i and line["block"] != lines[i - 1]["block"]:
+            out.append("")
+        out.append(line["text"])
+    return "\n".join(out)
+
+
+def extract_page(page: pymupdf.Page) -> str:
+    return lines_to_text(extract_lines(page))
 
 
 def extract_pages(pdf_path: Path) -> list[str]:
     with pymupdf.open(pdf_path) as doc:
         return [extract_page(page) for page in doc]
+
+
+def extract_book_lines(pdf_path: Path) -> list[list[dict]]:
+    with pymupdf.open(pdf_path) as doc:
+        return [extract_lines(page) for page in doc]
 
 
 def ingest(pdf_path: Path) -> Path:

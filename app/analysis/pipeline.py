@@ -16,7 +16,7 @@ from shekar.preprocessing.normalizers import AlphabetNormalizer, ArabicUnicodeNo
 from app.analysis import filters
 from app.analysis.tokens import search_tokens
 
-ANALYSIS_VERSION = 3
+ANALYSIS_VERSION = 4
 
 # Order matters: digit_tatweel must see the tatweel before anything else, and
 # presentation forms / control characters must be gone before shekar runs.

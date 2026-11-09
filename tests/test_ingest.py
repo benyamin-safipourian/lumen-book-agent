@@ -61,3 +61,29 @@ def test_letter_with_width_is_not_swapped():
 )
 def test_hair_space(text, expected):
     assert _hair_spaces(text) == expected
+
+
+def _chars(items):
+    """Raw chars as (c, x0, x1, y0, y1)."""
+    return {"spans": [{"chars": [{"c": c, "bbox": (x0, y0, x1, y1)} for c, x0, x1, y0, y1 in items]}]}
+
+
+def test_overprinted_letters_are_dropped():
+    # Fake bold: the same span printed twice on the same spot.
+    once = [("ج", 10.0, 15.0, 0.0, 10.0), ("ر", 5.0, 10.0, 0.0, 10.0)]
+    assert [c for c, _, _ in _line_chars(_chars(once + once))] == ["ج", "ر"]
+
+
+def test_honest_repeats_stay():
+    # Two equal letters side by side, or stacked a few points apart, are text.
+    side = [("ن", 10.0, 15.0, 0.0, 10.0), ("ن", 5.0, 10.0, 0.0, 10.0)]
+    assert len(_line_chars(_chars(side))) == 2
+    stacked = [("0", 10.0, 15.0, 0.0, 20.0), ("0", 10.0, 15.0, 5.0, 25.0)]
+    assert len(_line_chars(_chars(stacked))) == 2
+
+
+def test_rotated_line_is_left_alone():
+    # In rotated text every letter can share one box.
+    line = _chars([("م", 0.0, 10.0, 0.0, 50.0), ("ن", 0.0, 10.0, 0.0, 50.0), ("م", 0.0, 10.0, 0.0, 50.0)])
+    line["dir"] = (0.0, -1.0)
+    assert len(_line_chars(line)) == 3
