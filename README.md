@@ -4,7 +4,7 @@ A study-assistant agent for the Persian textbooks of Khoshkhan Publishing (a cou
 
 A student asks a question about one specific book. The agent answers only from that book and names the source page.
 
-> **First time in this repo?** Read this file, then the design notes: every decision D1-D52 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
+> **First time in this repo?** Read this file, then the design notes: every decision D1-D53 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
 
 ## Status
 
@@ -14,7 +14,8 @@ A student asks a question about one specific book. The agent answers only from t
 | Layer 1 cleaning and layer 2 search tokens (`app/analysis/`) | done, tested | D39 to D45 |
 | Book structure and `book.md` (`app/markdown.py`) | done, tested | D46 |
 | Chunker (`app/chunker.py`) | done, tested. Open: parent-child retrieval and LLM context sentence | D47 to D51 |
-| **Search (BM25) and the agent tool** | **next step** | section 5.2 |
+| Search (BM25 in SQLite, `app/search/`) | done, tested. Swappable engine; Qdrant comes in phase 3 | D53 |
+| **Agent tool and loop** | **next step** | sections 3, 5.2 |
 | Agent loop, API, Docker | not started | sections 3, 5.4, 5.5 |
 
 The phases and the acceptance gate of each phase are in section 7 of the design document.
@@ -36,7 +37,9 @@ data/books/<book>/structure.json  outline of headings (level, page, text)
    v                      350 tokens + 64 overlap each side, real tokenizer, whole text < 505
 data/books/<book>/chunks.json     text, core, search_text (heading path + text), pages, tokens
    |
-chunks -> search (BM25; layer 2: pipeline.query_tokens) -> agent
+   |  app/index.py          chunks -> SQLite (data/lumen.db), one FTS5 table per book
+   v                      BM25 tokens = heading path + core (no overlap), layer 2
+search (app/search, BM25; the question goes through pipeline.query_tokens) -> agent
 ```
 
 The two layers of text analysis (D39, D44):
@@ -49,7 +52,7 @@ The two layers of text analysis (D39, D44):
 
 ```bash
 uv sync
-uv run python scripts/setup.py     # ingest -> book.md -> chunks for every book in SAMPLE/ (about half a minute)
+uv run python scripts/setup.py     # ingest -> book.md -> chunks -> search database, for every book in SAMPLE/ (about half a minute)
 uv run pytest
 ```
 
@@ -63,6 +66,8 @@ uv run python -m app.ingest SAMPLE/*.pdf             # pages.json
 uv run python -m app.markdown SAMPLE/*.pdf           # book.md and structure.json
 uv run python scripts/outline_check.py               # compare headings with the book's own contents page
 uv run python -m app.chunker                         # chunks.json (needs the tokenizer file, see below)
+uv run python -m app.index                           # load the chunks into data/lumen.db (SQLite, BM25)
+uv run python scripts/search.py C111216 "سازش گیرنده‌ها چه فایده‌ای دارد؟"   # try a question
 uv run pytest                                        # all tests (about 30 seconds)
 ```
 
@@ -83,7 +88,7 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 
 - **Generic for any book.** The four sample PDFs are only for testing. There is no fixed font size or page number in the code; every rule is measured against the body text of the same book. The label words ("فصل", "گفتار", "درس") and the list of box titles (فعالیت, کاردرکلاس...) are at the top of `app/markdown.py` and can be changed for another publisher. Check every new rule on a book it was not tuned on.
 - **Judge Persian text with tests, not by eye.** Half-spaces, invisible marks and Arabic letter forms cannot be seen in a terminal. In Python files write invisible characters (such as the half-space `U+200C`) as escapes (`"\u200c"`); some tools turn an escape into the invisible character itself.
-- **Any change that alters the stored text must raise `ANALYSIS_VERSION`** (`app/analysis/pipeline.py`, currently 4), and `pages.json` must be rebuilt.
+- **Any change of `app/analysis` (layer 1 or layer 2) or of the chunker must raise `ANALYSIS_VERSION` (`app/analysis/pipeline.py`, currently 4) or `CHUNKER_VERSION`**, and the data must be rebuilt with `scripts/setup.py` (or ingest, markdown, chunker, then `python -m app.index`). The search index stores the tokens made by the old code while a question is analysed by the new one; raising the version makes `app.index` reload the books.
 - **Handle shekar with care.** Its `WordSpacingNormalizer`, `VerbalSpacingNormalizer` and ya normalizer broke correct words ("یکی از", "در گذشته", "به‌یاد"), so they were dropped and a restricted version of our own in `app/analysis/filters.py` replaced them (D43). `tests/test_clean.py` locks these cases.
 - **MathType symbols** (physics and chemistry formulas) are Private Use characters in the PDF. Their conversion table is `PUA_MAP` in `filters.py` (D41). A meaningful symbol is never dropped; the test `test_no_unknown_mathtype_symbols` fails when it meets a new one.
 - **Fake bold.** Some books (physics) print a text twice on top of itself, so every letter comes out doubled. `ingest` removes a letter printed exactly on top of an equal letter (at most 0.3 pt apart; measured on the physics book only). Measure again for another publisher.

@@ -16,6 +16,9 @@ from shekar.preprocessing.normalizers import AlphabetNormalizer, ArabicUnicodeNo
 from app.analysis import filters
 from app.analysis.tokens import search_tokens
 
+# Raise it on ANY change of app/analysis: layer 1 (the stored text) or layer 2 (the search
+# tokens: stemmer, stopwords...). The search index stores it and app.index reloads a book
+# when it differs, so the index never keeps tokens made by older code.
 ANALYSIS_VERSION = 4
 
 # Order matters: digit_tatweel must see the tatweel before anything else, and

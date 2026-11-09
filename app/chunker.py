@@ -373,6 +373,16 @@ def source_hash(markdown: str) -> str:
     return hashlib.sha256(markdown.encode("utf-8")).hexdigest()
 
 
+def chunks_file(markdown: str, chunks: list[dict], config: Config = Config()) -> dict:
+    """The content of chunks.json."""
+    return {
+        "chunker_version": CHUNKER_VERSION,
+        "config": vars(config),
+        "source_sha256": source_hash(markdown),
+        "chunks": chunks,
+    }
+
+
 def chunks_are_current(book_dir: Path, config: Config = Config()) -> bool:
     """True when chunks.json was made from this book.md by this version of the chunker."""
     try:
@@ -405,13 +415,9 @@ def main() -> int:
             continue
         markdown = book_md.read_text(encoding="utf-8")
         chunks = chunker.chunk_book(markdown, stem)
-        out = {
-            "chunker_version": CHUNKER_VERSION,
-            "config": vars(chunker.config),
-            "source_sha256": source_hash(markdown),
-            "chunks": chunks,
-        }
-        (BOOKS / stem / "chunks.json").write_text(json.dumps(out, ensure_ascii=False, indent=1), encoding="utf-8")
+        (BOOKS / stem / "chunks.json").write_text(
+            json.dumps(chunks_file(markdown, chunks, chunker.config), ensure_ascii=False, indent=1), encoding="utf-8"
+        )
         if not chunks:
             print(f"{stem}: 0 chunks (book.md has no text under its headings)")
             continue

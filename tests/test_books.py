@@ -1,8 +1,10 @@
-"""Whole-book checks on the sample PDFs in SAMPLE/ (not in git).
+"""Whole-book checks on the sample PDFs in SAMPLE/.
 
-Skipped when SAMPLE/ has no PDFs. Takes about ten seconds.
+Skipped when SAMPLE/ has no PDFs. Takes about fifteen seconds.
 """
 
+import json
+import random
 import re
 from collections import namedtuple
 from pathlib import Path
@@ -10,7 +12,10 @@ from pathlib import Path
 import pytest
 
 from app.analysis.pipeline import clean
-from app.ingest import extract_pages
+from app.chunker import TOKENIZER_FILE, Chunker, Config, chunks_file, parse_book, token_counter
+from app.ingest import extract_book_lines, extract_pages
+from app.markdown import build_book, outline, render
+from app.search.sqlite_bm25 import SqliteBM25
 
 PDFS = sorted(Path("SAMPLE").glob("*.pdf"))
 NUMBER = re.compile(r"[0-9۰-۹٠-٩]+(?:[./:,][0-9۰-۹٠-٩]+)*")
@@ -47,8 +52,6 @@ def test_no_arabic_letter_forms(book):
 
 # --- book.md (app/markdown.py) ---------------------------------------------
 
-from app.ingest import extract_book_lines  # noqa: E402
-from app.markdown import build_book, outline, render  # noqa: E402
 
 WORD = re.compile(r"[ء-يپچژکگی]{2,}")
 
@@ -87,9 +90,7 @@ def test_book_md_keeps_the_text(structure):
 
 # --- chunks (app/chunker.py) -----------------------------------------------
 
-import json  # noqa: E402
 
-from app.chunker import TOKENIZER_FILE, Chunker, Config, parse_book, token_counter  # noqa: E402
 
 MAX_TOKENS = Config().max_tokens
 
@@ -146,3 +147,43 @@ def test_chunk_pages_cover_the_pages_of_the_book(chunked):
     in_chunks = {p for c in chunks for p in c["pages"]}
     assert len(in_chunks & in_book) >= 0.95 * len(in_book)
     assert max(in_chunks) > 1
+
+
+# --- search (app/search) -----------------------------------------------------
+
+
+
+TOP = 6
+
+
+@pytest.fixture(scope="module")
+def indexed(chunked, tmp_path_factory):
+    _, chunks, structure = chunked
+    root = tmp_path_factory.mktemp(structure.stem)
+    book_dir = root / "books" / structure.stem
+    book_dir.mkdir(parents=True)
+    (book_dir / "book.md").write_text(structure.markdown, encoding="utf-8")
+    (book_dir / "chunks.json").write_text(json.dumps(chunks_file(structure.markdown, chunks)), encoding="utf-8")
+    engine = SqliteBM25(root / "lumen.db")
+    engine.load_book(book_dir)
+    return engine, chunks, structure.stem
+
+
+def _question(core: str, typing: str) -> str:
+    """Five long words of the chunk, as a student might type them."""
+    longest = sorted({w.strip(".،؛:؟!()«»") for w in core.split()}, key=len, reverse=True)
+    question = " ".join(longest[:5])
+    if typing == "student":
+        question = question.replace("‌", " ").replace("ی", "ي").replace("ک", "ك")
+    return question
+
+
+@pytest.mark.parametrize("typing", ["as in the book", "student"])
+def test_a_chunk_is_found_by_its_own_words(indexed, typing):
+    engine, chunks, stem = indexed
+    pool = [c for c in chunks if c["core_tokens"] >= 60]
+    if not pool:
+        pytest.skip("this book has no chunk of 60 tokens")
+    sample = random.Random(1).sample(pool, min(40, len(pool)))
+    found = sum(c["id"] in {h.chunk_id for h in engine.search(stem, _question(c["core"], typing), TOP)} for c in sample)
+    assert found >= 0.9 * len(sample), f"{found} of {len(sample)}"

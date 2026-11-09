@@ -1,0 +1,149 @@
+"""BM25 search in SQLite (FTS5).
+
+* One row per chunk in `chunks` holds everything the agent needs to show.
+* One FTS5 table per book (`fts_<hex of the id>`) holds the search tokens of its chunks.
+  A table per book gives the right IDF: a word that is rare in this book is
+  rare, even if it is common in another book.
+* The tokens come from the core of the chunk (no overlap) and its heading path,
+  made by the same analysis as the question (layer 2, D44), so a student's
+  typing and the book's typing give the same tokens.
+* FTS5 bm25() has k1 = 1.2 and b = 0.75 built in.
+"""
+
+import json
+import logging
+import re
+import sqlite3
+import time
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+from app.analysis.pipeline import ANALYSIS_VERSION, query_tokens
+from app.analysis.tokens import search_tokens
+from app.chunker import CHUNKER_VERSION, Config, chunks_are_current
+from app.search.base import BookNotLoaded, Hit
+
+log = logging.getLogger("lumen.search")
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS books (
+    book_id TEXT PRIMARY KEY, source_sha256 TEXT, chunker_version INTEGER,
+    analysis_version INTEGER, chunk_count INTEGER, loaded_at TEXT);
+CREATE TABLE IF NOT EXISTS chunks (
+    chunk_id TEXT PRIMARY KEY, book_id TEXT NOT NULL, section INTEGER, idx INTEGER,
+    path TEXT, pages TEXT, text TEXT, core TEXT, tokens TEXT);
+CREATE INDEX IF NOT EXISTS chunks_book ON chunks(book_id);
+"""
+BOOK_ID = re.compile(r"^[A-Za-z0-9_]+$")  # it becomes part of a table name
+
+
+def _fts(book_id: str) -> str:
+    """FTS table of a book. SQLite table names ignore case, so 'Book1' and 'book1' must
+    not share one: the name is the hex of the id."""
+    if not BOOK_ID.match(book_id):
+        raise ValueError(f"book id must be letters, digits or _: {book_id!r}")
+    return f"fts_{book_id.encode().hex()}"
+
+
+def index_tokens(path: list[str], core: str) -> str:
+    """The search tokens of a chunk: heading path + core, never the overlap."""
+    return " ".join(search_tokens(" ".join(path) + " " + core))
+
+
+def match_expression(question: str) -> str | None:
+    """An FTS5 query from a question: its tokens, each quoted, joined by OR."""
+    tokens = list(dict.fromkeys(query_tokens(question)))
+    if not tokens:
+        return None
+    return " OR ".join('"' + t.replace('"', '""') + '"' for t in tokens)
+
+
+class SqliteBM25:
+    def __init__(self, db_path: Path):
+        self.db_path = Path(db_path)
+
+    # --- loading ----------------------------------------------------------------
+
+    def load_book(self, book_dir: Path, force: bool = False, config: Config = Config()) -> str:
+        """Put the chunks of data/books/<id>/chunks.json into the index.
+
+        Returns "unchanged" when the book is already there from the same
+        book.md, chunker and analysis, otherwise "loaded". chunks.json must have
+        been made from this book.md with `config` (the chunker defaults).
+        """
+        book_id = book_dir.name
+        table = _fts(book_id)
+        if not chunks_are_current(book_dir, config):
+            raise ValueError(f"{book_dir}/chunks.json is missing or out of date: run `python -m app.chunker {book_id}`")
+        data = json.loads((book_dir / "chunks.json").read_text(encoding="utf-8"))
+        self.db_path.parent.mkdir(parents=True, exist_ok=True)
+        with closing(sqlite3.connect(self.db_path)) as con:
+            con.executescript(SCHEMA)
+            row = con.execute(
+                "SELECT source_sha256, chunker_version, analysis_version FROM books WHERE book_id = ?", (book_id,)
+            ).fetchone()
+            same = (data["source_sha256"], CHUNKER_VERSION, ANALYSIS_VERSION)
+            if row == same and not force:
+                return "unchanged"
+            with con:  # one transaction: a failed load leaves the old book in place
+                con.execute("DELETE FROM chunks WHERE book_id = ?", (book_id,))
+                con.execute(f"DROP TABLE IF EXISTS {table}")
+                con.execute(
+                    f"CREATE VIRTUAL TABLE {table} USING fts5(chunk_id UNINDEXED, tokens, "
+                    "tokenize = 'unicode61 remove_diacritics 0')"
+                )
+                for c in data["chunks"]:
+                    tokens = index_tokens(c["path"], c["core"])
+                    con.execute(
+                        "INSERT INTO chunks VALUES (?,?,?,?,?,?,?,?,?)",
+                        (c["id"], book_id, c["section"], c["index"], json.dumps(c["path"], ensure_ascii=False),
+                         json.dumps(c["pages"]), c["text"], c["core"], tokens),
+                    )
+                    con.execute(f"INSERT INTO {table}(chunk_id, tokens) VALUES (?, ?)", (c["id"], tokens))
+                con.execute(
+                    "INSERT OR REPLACE INTO books VALUES (?,?,?,?,?,?)",
+                    (book_id, *same, len(data["chunks"]), datetime.now(timezone.utc).isoformat(timespec="seconds")),
+                )
+        return "loaded"
+
+    # --- searching --------------------------------------------------------------
+
+    def _connect(self) -> sqlite3.Connection:
+        if not self.db_path.exists():
+            raise BookNotLoaded(f"{self.db_path} does not exist: run `python -m app.index`")
+        con = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
+        try:
+            con.execute("SELECT 1 FROM books LIMIT 0")
+        except sqlite3.Error as error:  # an empty file, or not a database at all
+            con.close()
+            raise BookNotLoaded(f"{self.db_path} is empty or damaged ({error}): run `python -m app.index`") from error
+        return con
+
+    def books(self) -> list[str]:
+        with closing(self._connect()) as con:
+            return [r[0] for r in con.execute("SELECT book_id FROM books ORDER BY book_id")]
+
+    def search(self, book_id: str, question: str, k: int = 6) -> list[Hit]:
+        if k < 1:
+            raise ValueError("k must be at least 1")
+        table = _fts(book_id)
+        started = time.perf_counter()
+        with closing(self._connect()) as con:
+            if not con.execute("SELECT 1 FROM books WHERE book_id = ?", (book_id,)).fetchone():
+                raise BookNotLoaded(f"{book_id} is not in {self.db_path}: run `python -m app.index {book_id}`")
+            match = match_expression(question)
+            if match is None:
+                return []
+            ranked = con.execute(
+                f"SELECT chunk_id, -bm25({table}) FROM {table} WHERE {table} MATCH ? ORDER BY bm25({table}), rowid LIMIT ?",
+                (match, k),
+            ).fetchall()
+            hits = []
+            for chunk_id, score in ranked:
+                text, core, path, pages = con.execute(
+                    "SELECT text, core, path, pages FROM chunks WHERE chunk_id = ?", (chunk_id,)
+                ).fetchone()
+                hits.append(Hit(chunk_id, book_id, text, core, json.loads(path), json.loads(pages), score))
+        log.debug("search %s %r: %d hits in %.1f ms", book_id, question, len(hits), 1000 * (time.perf_counter() - started))
+        return hits

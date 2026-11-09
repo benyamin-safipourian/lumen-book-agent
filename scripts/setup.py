@@ -7,7 +7,7 @@ Usage:
 The tokenizer (models/e5-small/tokenizer.json) and the sample books are in git.
 Only .env (the secret API key) is not: copy it by hand. This script checks the
 tokenizer (downloads it again if it is missing) and runs the whole pipeline:
-app.ingest -> app.markdown -> app.chunker. It takes about half a minute and is
+app.ingest -> app.markdown -> app.chunker -> app.index (the search database). It takes about half a minute and is
 safe to run again.
 """
 
@@ -52,11 +52,11 @@ def main() -> int:
         return 1
     print(f"sample books: {len(books)} ({', '.join(p.stem for p in books)})")
     pdfs = [str(p.relative_to(ROOT)) for p in books]
-    for step in (["-m", "app.ingest", *pdfs], ["-m", "app.markdown", *pdfs], ["-m", "app.chunker"]):
+    for step in (["-m", "app.ingest", *pdfs], ["-m", "app.markdown", *pdfs], ["-m", "app.chunker"], ["-m", "app.index"]):
         print(f"\n$ python {' '.join(step[:2])} ...")
         if subprocess.run([sys.executable, *step], cwd=ROOT).returncode:
             return 1
-    print("\ndone: data/books/<book>/{pages.json,book.md,structure.json,chunks.json}")
+    print("\ndone: data/books/<book>/{pages.json,book.md,structure.json,chunks.json} and data/lumen.db")
     return 0
 
 
