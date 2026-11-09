@@ -4,7 +4,7 @@ A study-assistant agent for the Persian textbooks of Khoshkhan Publishing (a cou
 
 A student asks a question about one specific book. The agent answers only from that book and names the source page.
 
-> **First time in this repo?** Read this file, then the design notes: every decision D1-D51 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
+> **First time in this repo?** Read this file, then the design notes: every decision D1-D52 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
 
 ## Status
 
@@ -45,6 +45,16 @@ The two layers of text analysis (D39, D44):
 
 ## Running
 
+**Fresh clone:** the books (`SAMPLE/`) and the tokenizer (`models/e5-small/`) are in git, so nothing has to be downloaded. Install `uv`, copy your `.env` by hand (the secret key is the only thing that is not in git), then:
+
+```bash
+uv sync
+uv run python scripts/setup.py     # ingest -> book.md -> chunks for every book in SAMPLE/ (about half a minute)
+uv run pytest
+```
+
+The steps one by one:
+
 ```bash
 uv sync                                              # Python 3.12 environment with uv
 cp .env.example .env                                 # fill in the key yourself (.env is never committed)
@@ -65,14 +75,9 @@ Review scripts (output goes to `data/review/`):
 | `scripts/make_text_review.py` | 5 random pages of each book for eyeball review |
 | `scripts/check_llm.py` | Does the LLM key in `.env` work (standard library only; the key is never printed) |
 
-The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERTa, shared by `multilingual-e5-small` and `BGE-M3`). Download it once (about 17 MB; `models/` is not in git):
+The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERTa, shared by `multilingual-e5-small` and `BGE-M3`). It is `models/e5-small/tokenizer.json` (17 MB, MIT licence, committed).
 
-```bash
-mkdir -p models/e5-small && curl -L -o models/e5-small/tokenizer.json \
-  https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/tokenizer.json
-```
-
-`tests/test_books.py` needs the PDFs in `SAMPLE/` (not in git) and is skipped without them.
+`tests/test_books.py` needs the PDFs in `SAMPLE/` and is skipped without them. 
 
 ## Code rules that matter
 
@@ -96,7 +101,7 @@ mkdir -p models/e5-small && curl -L -o models/e5-small/tokenizer.json \
 ## Security
 
 - `.env` and API keys are never committed. Only `.env.example` (variable names, no values) is in the repo. Do not print the key value or put it in reports.
-- The book PDFs are copyrighted and are not committed (`SAMPLE/`, `data/` and `*.pdf` are in `.gitignore`). Only small free test files in `tests/fixtures/` are allowed.
+- The book PDFs in `SAMPLE/` are copyrighted (the tokenizer file is public and fine). While the repo is private they are committed on purpose (owner's decision) so every computer has them; `data/`, `models/` and `.env` are not. **Before the repo becomes public** the PDFs must be removed from the whole git history, not only ignored again: see the note in `.gitignore`.
 
 ## Working together
 

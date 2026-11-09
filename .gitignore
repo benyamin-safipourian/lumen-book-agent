@@ -3,13 +3,21 @@
 .env.*
 !.env.example
 
-# Books and generated data (copyright, large, rebuildable)
+# Generated data (rebuildable with app.ingest, app.markdown, app.chunker)
 data/
-*.pdf
-!tests/fixtures/**/*.pdf
 
-# Models and indexes
-models/
+# Book PDFs. They are COPYRIGHTED. While this repo is private they are committed on purpose
+# (the owner's decision), so SAMPLE/ is available on every computer. BEFORE THE REPO BECOMES
+# PUBLIC: uncomment the two lines below AND remove the PDFs from the whole history
+# (git filter-repo --path-glob '*.pdf' --invert-paths, then force push). Uncommenting alone
+# does not remove files that are already in the history.
+#*.pdf
+#!tests/fixtures/**/*.pdf
+
+# Models and indexes. The small tokenizer file is committed so a fresh clone works
+# (public file of multilingual-e5-small, MIT licence); big models are not.
+models/*
+!models/e5-small/
 *.onnx
 *.gguf
 qdrant_storage/
