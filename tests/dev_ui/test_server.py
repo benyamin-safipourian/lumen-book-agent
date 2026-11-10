@@ -18,7 +18,7 @@ from tests.search.helpers import MARKDOWN, make_book
 def server(tmp_path, monkeypatch):
     structure = tmp_path / "shown" / "b1"
     structure.mkdir(parents=True)
-    (structure / "structure.json").write_text(json.dumps({"outline": [{"text": "کتاب نمونه"}]}), encoding="utf-8")
+    (structure / "structure.json").write_text(json.dumps({"outline": [{"text": "کتاب نمونه"}], "source": "my book.pdf"}), encoding="utf-8")
     monkeypatch.setattr(ui, "BOOKS", tmp_path / "shown")
     engine = SqliteBM25(tmp_path / "lumen.db")
     engine.load_book(make_book(tmp_path))
@@ -54,7 +54,7 @@ def test_the_page_is_right_to_left_and_reads_the_two_endpoints(server):
 
 def test_books_have_a_title_or_their_id(server):
     status, data = get_json(server, "/api/books")
-    assert status == 200 and data["books"] == [{"id": "b1", "title": "کتاب نمونه"}]
+    assert status == 200 and data["books"] == [{"id": "b1", "title": "کتاب نمونه", "source": "my book.pdf"}]
 
 
 def test_search_returns_hits_with_the_words_to_highlight(server):
@@ -93,6 +93,74 @@ def test_marked_words_use_the_same_tokens_as_the_search():
     assert ui.marked_words("هیچ چیز", {"جانور"}) == []
 
 
-def test_book_title_falls_back_to_the_id(tmp_path, monkeypatch):
+def test_book_info_falls_back_to_the_id(tmp_path, monkeypatch):
     monkeypatch.setattr(ui, "BOOKS", tmp_path)
-    assert ui.book_title("missing") == "missing"
+    assert ui.book_info("missing") == {"id": "missing", "title": "missing", "source": "missing"}
+
+
+# --- the agent (/api/ask) ----------------------------------------------------------
+
+from app.agent.llm import Reply, ToolCall  # noqa: E402
+
+
+def fake_llm(*replies):
+    queue = list(replies)
+    return lambda messages, tools: queue.pop(0)
+
+
+@pytest.fixture
+def ask_server(tmp_path, monkeypatch):
+    """A server whose LLM is whatever the test puts in `llm[0]`."""
+    llm = [None]
+    engine = SqliteBM25(tmp_path / "lumen.db")
+    engine.load_book(make_book(tmp_path))
+
+    def factory():
+        if isinstance(llm[0], Exception):
+            raise llm[0]
+        return llm[0]
+
+    httpd = ThreadingHTTPServer(("127.0.0.1", 0), ui.make_handler(engine, factory))
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{httpd.server_address[1]}", llm
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_ask_gives_the_answer_with_its_sources_and_pages(ask_server):
+    base, llm = ask_server
+    llm[0] = fake_llm(Reply("", [ToolCall("1", "search_book", {"query": "حلزون"})]), Reply("حلزون پیام صدا را می‌فرستد [1]."))
+    status, data = get_json(base, "/api/ask", book="b1", q="حلزون چیست؟")
+    assert status == 200 and data["found"] and data["queries"] == ["حلزون"]
+    assert data["answer"].endswith("[1].") and [s["number"] for s in data["sources"]] == [1]
+    assert data["sources"][0]["pages"] == [6] and "حلزون" in data["sources"][0]["text"]
+
+
+def test_ask_says_when_the_book_has_no_answer(ask_server):
+    base, llm = ask_server
+    llm[0] = fake_llm(Reply("", [ToolCall("1", "search_book", {"query": "هیچی"})]), Reply("این موضوع در این کتاب پیدا نشد."))
+    status, data = get_json(base, "/api/ask", book="b1", q="چیزی")
+    assert status == 200 and data["found"] is False and data["sources"] == []
+
+
+@pytest.mark.parametrize("params, status", [({"q": "پیام"}, 400), ({"book": "b1"}, 400), ({"book": "b1", "q": "  "}, 400), ({"book": "nope", "q": "پیام"}, 404)])
+def test_ask_wrong_requests(ask_server, params, status):
+    base, llm = ask_server
+    llm[0] = fake_llm(Reply("", [ToolCall("1", "search_book", {"query": "پیام"})]))
+    assert get_json(base, "/api/ask", **params)[0] == status
+
+
+def test_ask_without_llm_settings_is_503_and_a_failing_llm_is_502_without_the_key(ask_server, monkeypatch):
+    base, llm = ask_server
+    llm[0] = RuntimeError("missing in .env or the environment: DEEPSEEK_MODEL")
+    status, data = get_json(base, "/api/ask", book="b1", q="پیام")
+    assert status == 503 and "DEEPSEEK_MODEL" in data["error"]
+    monkeypatch.setattr(ui, "load_config", lambda: type("C", (), {"api_key": "sk-secret"})())
+    llm[0] = ConnectionError("failed with key sk-secret at the server")
+    status, data = get_json(base, "/api/ask", book="b1", q="پیام")
+    assert status == 502 and "sk-secret" not in data["error"] and "ConnectionError" in data["error"]
+
+
+def test_the_page_has_the_ask_button_and_the_answer_with_source_links():
+    page = ui.PAGE.read_text(encoding="utf-8")
+    assert 'id="ask"' in page and "/api/ask" in page and "src-" in page

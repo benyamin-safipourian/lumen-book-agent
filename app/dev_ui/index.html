@@ -28,6 +28,8 @@
     display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: stretch;
     background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 12px;
   }
+  .buttons { display: flex; gap: 8px; }
+  .buttons button { white-space: nowrap; }
   .row { display: flex; gap: 8px; flex-wrap: wrap; grid-column: 1 / -1; }
   select, input[type="search"], input[type="number"], button {
     font: inherit; color: inherit; border: 1px solid var(--line); border-radius: 10px;
@@ -54,8 +56,13 @@
   .overlap { color: var(--muted); }
   details { margin-top: 8px; font-size: 14px; color: var(--muted); }
   summary { cursor: pointer; }
+  article.answer { border-color: var(--accent); background: var(--soft); }
+  article.answer .body { font-size: 17px; }
+  .cite { border: 0; background: var(--accent); color: var(--accent-ink); border-radius: 6px; padding: 0 6px; margin: 0 2px; font-size: 13px; cursor: pointer; }
+  article.flash { outline: 3px solid var(--accent); }
+  .notfound { color: var(--muted); font-size: 14px; margin: 6px 0 0; }
   .empty { text-align: center; color: var(--muted); padding: 32px 0; }
-  @media (max-width: 520px) { form { grid-template-columns: 1fr; } main { padding-top: 16px; } }
+  @media (max-width: 520px) { form { grid-template-columns: 1fr; } .buttons { flex-direction: column; } main { padding-top: 16px; } }
 </style>
 </head>
 <body>
@@ -65,7 +72,10 @@
 
   <form id="form" autocomplete="off">
     <input id="q" type="search" placeholder="سؤال را بنویسید…" aria-label="سؤال" required>
-    <button class="primary" type="submit">جست‌وجو</button>
+    <div class="buttons">
+      <button class="primary" type="submit">جست‌وجو</button>
+      <button id="ask" type="button" title="جواب کامل با مدل زبانی، حدود یک دقیقه">از ایجنت بپرس</button>
+    </div>
     <div class="row">
       <select id="book" aria-label="کتاب"></select>
       <label>تعداد نتیجه <input id="k" type="number" min="1" max="20" value="6"></label>
@@ -164,6 +174,57 @@ async function search(push) {
   data.hits.forEach((hit) => results.append(card(hit)));
 }
 
+function sourceCard(s) {
+  const el = document.createElement("article"); el.id = "src-" + s.number;
+  const head = document.createElement("div"); head.className = "head";
+  const rank = document.createElement("span"); rank.className = "rank"; rank.textContent = s.number;
+  const path = document.createElement("span"); path.className = "path"; path.textContent = s.path.join(" › ");
+  const meta = document.createElement("span"); meta.textContent = pagesText(s.pages);
+  head.append(rank, path, meta);
+  const body = document.createElement("p"); body.className = "body"; body.textContent = s.text;
+  el.append(head, body);
+  return el;
+}
+
+// The answer with [1] turned into buttons that jump to the source.
+function answerCard(data) {
+  const el = document.createElement("article"); el.className = "answer";
+  const body = document.createElement("p"); body.className = "body";
+  for (const part of data.answer.split(/(\[\d+\])/)) {
+    const n = /^\[(\d+)\]$/.exec(part);
+    if (n && data.sources.some((s) => s.number === +n[1])) {
+      const b = document.createElement("button"); b.type = "button"; b.className = "cite"; b.textContent = n[1];
+      b.onclick = () => { const t = $("src-" + n[1]); t.scrollIntoView({ behavior: "smooth", block: "center" }); t.classList.add("flash"); setTimeout(() => t.classList.remove("flash"), 1500); };
+      body.append(b);
+    } else body.append(part);
+  }
+  el.append(body);
+  if (!data.found) { const n = document.createElement("p"); n.className = "notfound"; n.textContent = "این جواب به منبعی از کتاب استناد ندارد."; el.append(n); }
+  return el;
+}
+
+async function ask() {
+  const q = $("q").value.trim(), book = $("book").value;
+  if (!q) { $("q").focus(); return; }
+  const buttons = [...document.querySelectorAll("button")]; buttons.forEach((b) => (b.disabled = true));
+  results.textContent = ""; status.className = "";
+  const started = Date.now();
+  const tick = setInterval(() => { status.textContent = `در حال پرسیدن از ایجنت… ${Math.round((Date.now() - started) / 1000)} ثانیه (معمولاً حدود یک دقیقه)`; }, 500);
+  try {
+    const response = await fetch("/api/ask?" + new URLSearchParams({ book, q }));
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || response.statusText);
+    status.textContent = `جواب در ${Math.round(data.ms / 1000)} ثانیه · جست‌وجوهای ایجنت: ${data.queries.join(" ، ") || "—"}`;
+    results.append(answerCard(data));
+    data.sources.forEach((s) => results.append(sourceCard(s)));
+  } catch (error) {
+    status.className = "error"; status.textContent = error.message;
+  } finally {
+    clearInterval(tick); buttons.forEach((b) => (b.disabled = false));
+  }
+}
+$("ask").addEventListener("click", ask);
+
 async function init() {
   const select = $("book");
   try {
@@ -171,7 +232,7 @@ async function init() {
     const data = await response.json();
     if (!response.ok) throw new Error(data.error);
     data.books.forEach((b) => {
-      const o = document.createElement("option"); o.value = b.id; o.textContent = `${b.title} (${b.id})`; select.append(o);
+      const o = document.createElement("option"); o.value = b.id; o.textContent = `${b.title} — ${b.source}`; select.append(o);
     });
   } catch (error) {
     status.className = "error"; status.textContent = error.message; return;

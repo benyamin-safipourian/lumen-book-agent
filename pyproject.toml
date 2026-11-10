@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Study-assistant agent for Khoshkhan books"
 requires-python = ">=3.12"
 dependencies = [
+    "litellm>=1.108.4",
     "pymupdf>=2.1",
     "shekar>=1.8.0",
     "tokenizers>=0.23.3",

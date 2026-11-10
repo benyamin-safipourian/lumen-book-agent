@@ -5,7 +5,8 @@ Usage:
     uv run python -m app.dev_ui --port 8100
 
 It only listens on this computer (127.0.0.1) because the books are copyrighted.
-The page asks two JSON endpoints: /api/books and /api/search?book=&q=&k=.
+The page asks three JSON endpoints: /api/books, /api/search?book=&q=&k= and /api/ask?book=&q=
+(the agent: it calls the LLM of .env and takes about a minute).
 Standard library only; the real API of the product (phase 6) is a separate thing.
 """
 
@@ -17,6 +18,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from app.agent.agent import answer
+from app.agent.config import load_config
+from app.agent.llm import LLM, litellm_llm
 from app.analysis.pipeline import query_tokens
 from app.analysis.tokens import search_tokens
 from app.search import BookNotLoaded, SearchBackend, open_search
@@ -27,13 +31,14 @@ MAX_K = 20
 WORD_EDGES = ".،؛:؟!()«»\"'[]{}؟?!"
 
 
-def book_title(book_id: str) -> str:
-    """The first heading of the book (its cover title), or the id."""
+def book_info(book_id: str) -> dict:
+    """What the page shows for a book: the first heading (the cover title) and the PDF it came from."""
     try:
-        outline = json.loads((BOOKS / book_id / "structure.json").read_text(encoding="utf-8"))["outline"]
-        return outline[0]["text"] if outline else book_id
+        structure = json.loads((BOOKS / book_id / "structure.json").read_text(encoding="utf-8"))
+        outline = structure["outline"]
+        return {"id": book_id, "title": outline[0]["text"] if outline else book_id, "source": structure.get("source", book_id)}
     except (OSError, KeyError, ValueError):
-        return book_id
+        return {"id": book_id, "title": book_id, "source": book_id}
 
 
 def marked_words(text: str, tokens: set[str]) -> list[str]:
@@ -72,7 +77,34 @@ def search_response(engine: SearchBackend, book: str, question: str, k: int) -> 
     }
 
 
-def make_handler(engine: SearchBackend):
+def ask_response(engine: SearchBackend, llm: LLM, book: str, question: str) -> dict:
+    started = time.perf_counter()
+    result = answer(question, book, engine, llm)
+    return {
+        "book": book,
+        "question": question,
+        "answer": result.text,
+        "found": result.found,
+        "queries": result.queries,
+        "ms": round(1000 * (time.perf_counter() - started)),
+        "sources": [
+            {"number": s.number, "chunk_id": s.hit.chunk_id, "pages": s.hit.pages, "path": s.hit.path, "text": s.hit.text}
+            for s in result.sources
+        ],
+    }
+
+
+def _clean_error(error: Exception) -> str:
+    """The error for the page: short, and without the API key even if a library put it there."""
+    text = f"{type(error).__name__}: {error}"[:300]
+    try:
+        key = load_config().api_key
+    except RuntimeError:
+        return text
+    return text.replace(key, "***")
+
+
+def make_handler(engine: SearchBackend, llm_factory=litellm_llm):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):  # no line per request
             pass
@@ -98,7 +130,7 @@ def make_handler(engine: SearchBackend):
                     ids = engine.books()
                 except BookNotLoaded as error:
                     return self.send_json(404, {"error": str(error)})
-                self.send_json(200, {"books": [{"id": i, "title": book_title(i)} for i in ids]})
+                self.send_json(200, {"books": [book_info(i) for i in ids]})
             elif url.path == "/api/search":
                 book = (query.get("book") or [""])[0]
                 question = (query.get("q") or [""])[0].strip()
@@ -112,6 +144,19 @@ def make_handler(engine: SearchBackend):
                     self.send_json(200, search_response(engine, book, question, k))
                 except BookNotLoaded as error:
                     self.send_json(404, {"error": str(error)})
+            elif url.path == "/api/ask":
+                book = (query.get("book") or [""])[0]
+                question = (query.get("q") or [""])[0].strip()
+                if not re.fullmatch(r"[A-Za-z0-9_]+", book) or not question:
+                    return self.send_json(400, {"error": "choose a book and write a question"})
+                try:
+                    self.send_json(200, ask_response(engine, llm_factory(), book, question))
+                except BookNotLoaded as error:
+                    self.send_json(404, {"error": str(error)})
+                except RuntimeError as error:  # the settings of the LLM are missing
+                    self.send_json(503, {"error": str(error)})
+                except Exception as error:  # the LLM did not answer: say so, never crash the page
+                    self.send_json(502, {"error": _clean_error(error)})
             else:
                 self.send_json(404, {"error": "not found"})
 

@@ -4,7 +4,7 @@ A study-assistant agent for the Persian textbooks of Khoshkhan Publishing (a cou
 
 A student asks a question about one specific book. The agent answers only from that book and names the source page.
 
-> **First time in this repo?** Read this file, then the design notes: every decision D1-D55 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
+> **First time in this repo?** Read this file, then the design notes: every decision D1-D56 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
 
 ## Status
 
@@ -15,7 +15,8 @@ A student asks a question about one specific book. The agent answers only from t
 | Book structure and `book.md` (`app/ingest/markdown.py`) | done, tested | D46 |
 | Chunker (`app/ingest/chunker.py`) | done, tested. Open: parent-child retrieval and LLM context sentence | D47 to D51 |
 | Search (BM25 in SQLite, `app/search/`) | done, tested. Swappable engine; Qdrant comes in phase 3 | D53 |
-| **Agent tool and loop** | **next step** | sections 3, 5.2 |
+| Agent v0 (`app/agent/`): one search tool, up to 3 searches, answer with pages | done, tested with a fake LLM and tried on the real one. Slow: 25-45 s per LLM call from this machine | D56 |
+| **API (FastAPI) and the graph (LangGraph)** | **next step** | sections 3, 5.4 |
 | Agent loop, API, Docker | not started | sections 3, 5.4, 5.5 |
 
 The phases and the acceptance gate of each phase are in section 7 of the design document.
@@ -50,6 +51,7 @@ The two layers of text analysis (D39, D44):
 
 ```
 app/
+  agent/       agent.py (the loop), llm.py (LiteLLM call), config.py (.env), system_prompt.txt
   ingest/      PDF -> book: extract.py (PDF text), markdown.py (headings), chunker.py, book_format.py
   analysis/    text analysis: layer 1 clean, layer 2 search tokens
   search/      the search contract (base.py), BM25 in SQLite (sqlite_bm25.py), index.py (loads chunks)
@@ -81,6 +83,7 @@ uv run python scripts/review/outline_check.py               # compare headings w
 uv run python -m app.ingest.chunker                         # chunks.json (needs the tokenizer file, see below)
 uv run python -m app.search.index                           # load the chunks into data/lumen.db (SQLite, BM25)
 uv run python scripts/search.py C111216 "سازش گیرنده‌ها چه فایده‌ای دارد؟"   # try a question
+uv run python scripts/ask.py C111216 "سازش گیرنده‌ها چه فایده‌ای دارد؟"   # ask the agent (uses the LLM of .env)
 uv run python -m app.dev_ui                          # a web page to try the search: http://127.0.0.1:8000
 uv run pytest                                        # all tests (about 30 seconds)
 ```
@@ -92,7 +95,7 @@ Review scripts (output goes to `data/review/`):
 | `scripts/review/outline_check.py` | Headings found in each book and how many entries of its contents page they match. **The first thing to run for a new book** |
 | `scripts/review/clean_report.py` | What each step of layer 1 changed, with samples |
 | `scripts/review/make_text_review.py` | 5 random pages of each book for eyeball review |
-| `python -m app.dev_ui` | A page in the browser to try the search: pick a book, type a question, see the chunks with the found words marked, the pages, the heading path and the tokens of the question. Only listens on 127.0.0.1 (the books are copyrighted); development tool, not the product API |
+| `python -m app.dev_ui` | A page in the browser to try the search: pick a book, type a question, see the chunks with the found words marked, the pages, the heading path and the tokens of the question. The button "از ایجنت بپرس" asks the agent (calls the LLM of `.env`, 30-60 s): the answer shows with [1] buttons that jump to the source chunk and its pages. Only listens on 127.0.0.1 (the books are copyrighted); development tool, not the product API |
 | `scripts/check_llm.py` | Does the LLM key in `.env` work (standard library only; the key is never printed) |
 
 The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERTa, shared by `multilingual-e5-small` and `BGE-M3`). It is `models/e5-small/tokenizer.json` (17 MB, MIT licence, committed).
