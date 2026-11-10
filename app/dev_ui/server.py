@@ -21,7 +21,7 @@ from app.analysis.pipeline import query_tokens
 from app.analysis.tokens import search_tokens
 from app.search import BookNotLoaded, SearchBackend, open_search
 
-PAGE = Path(__file__).with_name("dev_ui.html")
+PAGE = Path(__file__).with_name("index.html")
 BOOKS = Path("data/books")
 MAX_K = 20
 WORD_EDGES = ".،؛:؟!()«»\"'[]{}؟?!"

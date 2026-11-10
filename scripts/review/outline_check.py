@@ -1,12 +1,12 @@
 """Compare the headings found in a book (structure.json) with its own table of contents.
 
 Usage:
-    uv run python scripts/outline_check.py            # all books in data/books
-    uv run python scripts/outline_check.py C111216
+    uv run python scripts/review/outline_check.py            # all books in data/books
+    uv run python scripts/review/outline_check.py C111216
 
 Writes data/review/outline.md: the outline of each book and the contents
 entries that no heading matches. The table of contents is the pages that
-app.markdown found (structure.json: "toc_pages"), read from pages.json.
+app.ingest.markdown found (structure.json: "toc_pages"), read from pages.json.
 """
 
 import json
@@ -14,9 +14,9 @@ import re
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.markdown import DIGITS, LETTER, _squash  # noqa: E402
+from app.ingest.markdown import DIGITS, LETTER, _squash  # noqa: E402
 
 LABEL = re.compile("^(?:فصل|گفتار|درس)\\s*\\S*\\s*[-:ـ]\\s*")
 SECTION_NUMBER = re.compile(f"^[{DIGITS}]+\\s*[-ـ–]+\\s*[{DIGITS}]+\\s*")

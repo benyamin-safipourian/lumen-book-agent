@@ -27,8 +27,8 @@ Because the cores of a section follow each other, a chunk (overlaps included)
 is one piece of the section text: text[left:right].
 
 Usage:
-    uv run python -m app.chunker              # every book in data/books
-    uv run python -m app.chunker C111216      # one book
+    uv run python -m app.ingest.chunker              # every book in data/books
+    uv run python -m app.ingest.chunker C111216      # one book
 """
 
 import hashlib
@@ -41,10 +41,10 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Callable
 
-from app.book_format import HEADING, PAGE_MARK
+from app.ingest.book_format import HEADING, PAGE_MARK
 
 CHUNKER_VERSION = 2
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 TOKENIZER_FILE = ROOT / "models" / "e5-small" / "tokenizer.json"
 BOOKS = Path("data/books")
 
@@ -402,7 +402,7 @@ def main() -> int:
         print(f"tokenizer not found: {TOKENIZER_FILE}\nDownload it first, see 'Running' in README.md.")
         return 1
     if not BOOKS.is_dir():
-        print(f"{BOOKS} not found: run from the root of the repo, after app.ingest and app.markdown.")
+        print(f"{BOOKS} not found: run from the root of the repo, after app.ingest.extract and app.ingest.markdown.")
         return 1
     stems = sys.argv[1:] or sorted(p.name for p in BOOKS.iterdir() if (p / "book.md").exists())
     chunker = Chunker(token_counter())
@@ -410,7 +410,7 @@ def main() -> int:
     for stem in stems:
         book_md = BOOKS / stem / "book.md"
         if not book_md.exists():
-            print(f"{stem}: {book_md} not found (run app.markdown first)")
+            print(f"{stem}: {book_md} not found (run app.ingest.markdown first)")
             failed += 1
             continue
         markdown = book_md.read_text(encoding="utf-8")

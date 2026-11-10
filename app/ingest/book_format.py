@@ -1,6 +1,6 @@
 """The syntax of book.md, in one place.
 
-app/markdown.py writes book.md and app/chunker.py reads it. Both use these
+app/ingest/markdown.py writes book.md and app/ingest/chunker.py reads it. Both use these
 helpers, so a change of the format cannot silently break the reader (for
 example every chunk ending up on page 1).
 

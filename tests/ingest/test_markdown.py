@@ -1,4 +1,4 @@
-"""Headings and book.md (app/markdown.py): rules checked on made-up lines.
+"""Headings and book.md (app/ingest/markdown.py): rules checked on made-up lines.
 
 The rules compare sizes with the body size of the same book, so every test
 works with a body of 14 and would give the same result with a body of 12 and
@@ -7,7 +7,7 @@ all sizes scaled.
 
 import pytest
 
-from app.markdown import build_book, heading_level, is_toc_page, render
+from app.ingest.markdown import build_book, heading_level, is_toc_page, render
 
 BODY = 14.0
 CHAPTER_MIN = 24.0

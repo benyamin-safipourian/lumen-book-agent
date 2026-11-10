@@ -1,9 +1,9 @@
 """Load the chunks of the books into the search index (SQLite).
 
 Usage:
-    uv run python -m app.index              # every book in data/books
-    uv run python -m app.index C111216      # one book
-    uv run python -m app.index --force      # reload even if nothing changed
+    uv run python -m app.search.index              # every book in data/books
+    uv run python -m app.search.index C111216      # one book
+    uv run python -m app.search.index --force      # reload even if nothing changed
 
 The database is data/lumen.db, or LUMEN_DB. A book whose book.md, chunker and
 text analysis are unchanged is skipped, so it is cheap to run again.
@@ -21,7 +21,7 @@ from app.search import db_path
 from app.search.sqlite_bm25 import SqliteBM25
 
 BOOKS = Path("data/books")
-USAGE = "usage: python -m app.index [--force] [book_id ...]"
+USAGE = "usage: python -m app.search.index [--force] [book_id ...]"
 
 
 def main() -> int:

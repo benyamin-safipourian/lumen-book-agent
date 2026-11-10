@@ -2,7 +2,7 @@
 changed. pages.json is not modified. Writes data/review/clean-report.md.
 
 Usage:
-    uv run python scripts/clean_report.py
+    uv run python scripts/review/clean_report.py
 """
 
 import random
@@ -11,10 +11,10 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.analysis.pipeline import CLEAN_STEPS, clean_with_report  # noqa: E402
-from app.ingest import extract_pages  # noqa: E402
+from app.ingest.extract import extract_pages  # noqa: E402
 
 SAMPLES = 15
 

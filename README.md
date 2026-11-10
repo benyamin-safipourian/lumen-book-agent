@@ -10,10 +10,10 @@ A student asks a question about one specific book. The agent answers only from t
 
 | Part | State | Decisions |
 |---|---|---|
-| PDF text extraction (`app/ingest.py`) | done, tested | D36 |
+| PDF text extraction (`app/ingest/extract.py`) | done, tested | D36 |
 | Layer 1 cleaning and layer 2 search tokens (`app/analysis/`) | done, tested | D39 to D45 |
-| Book structure and `book.md` (`app/markdown.py`) | done, tested | D46 |
-| Chunker (`app/chunker.py`) | done, tested. Open: parent-child retrieval and LLM context sentence | D47 to D51 |
+| Book structure and `book.md` (`app/ingest/markdown.py`) | done, tested | D46 |
+| Chunker (`app/ingest/chunker.py`) | done, tested. Open: parent-child retrieval and LLM context sentence | D47 to D51 |
 | Search (BM25 in SQLite, `app/search/`) | done, tested. Swappable engine; Qdrant comes in phase 3 | D53 |
 | **Agent tool and loop** | **next step** | sections 3, 5.2 |
 | Agent loop, API, Docker | not started | sections 3, 5.4, 5.5 |
@@ -24,20 +24,20 @@ The phases and the acceptance gate of each phase are in section 7 of the design 
 
 ```
 SAMPLE/<book>.pdf
-   |  app/ingest.py       extraction: right-to-left order, ligatures, doubled letters (fake bold),
+   |  app/ingest/extract.py       extraction: right-to-left order, ligatures, doubled letters (fake bold),
    v                      size and bold of every line
 data/books/<book>/pages.json      clean text of each page   (layer 1: app/analysis/pipeline.clean)
    |
-   |  app/markdown.py     headings from bold + size relative to the body text of the same book
+   |  app/ingest/markdown.py     headings from bold + size relative to the body text of the same book
    v
 data/books/<book>/book.md         text with # headings and <!-- page N | printed M --> markers
 data/books/<book>/structure.json  outline of headings (level, page, text)
    |
-   |  app/chunker.py      chunk border = heading; paragraph > sentence > word inside a section;
+   |  app/ingest/chunker.py      chunk border = heading; paragraph > sentence > word inside a section;
    v                      350 tokens + 64 overlap each side, real tokenizer, whole text < 505
 data/books/<book>/chunks.json     text, core, search_text (heading path + text), pages, tokens
    |
-   |  app/index.py          chunks -> SQLite (data/lumen.db), one FTS5 table per book
+   |  app/search/index.py          chunks -> SQLite (data/lumen.db), one FTS5 table per book
    v                      BM25 tokens = heading path + core (no overlap), layer 2
 search (app/search, BM25; the question goes through pipeline.query_tokens) -> agent
 ```
@@ -45,6 +45,19 @@ search (app/search, BM25; the question goes through pipeline.query_tokens) -> ag
 The two layers of text analysis (D39, D44):
 - **Layer 1 (`clean`)**: the text that is stored and shown to the student. Unicode and punctuation normalisation that never changes the meaning.
 - **Layer 2 (`search_tokens`)**: the BM25 tokens. Always applied on the output of layer 1 (`query_tokens(q) = search_tokens(clean(q))`), so that how a student types a word gives the same tokens as how the book writes it. Stemming uses shekar, but unifying alef/hamza/heh happens **after** stemming, because shekar's stemmer only accepts stems that are in its vocabulary.
+
+## Layout
+
+```
+app/
+  ingest/      PDF -> book: extract.py (PDF text), markdown.py (headings), chunker.py, book_format.py
+  analysis/    text analysis: layer 1 clean, layer 2 search tokens
+  search/      the search contract (base.py), BM25 in SQLite (sqlite_bm25.py), index.py (loads chunks)
+  dev_ui/      a local page to try the search
+scripts/       setup.py, search.py, check_llm.py; review/ = reports to look at a book by eye
+tests/         mirrors app/: ingest/, analysis/, search/, dev_ui/ (+ test_books.py: whole-book checks)
+SAMPLE/        the sample books (PDF)        models/   the tokenizer        data/   generated, not in git
+```
 
 ## Running
 
@@ -62,11 +75,11 @@ The steps one by one:
 uv sync                                              # Python 3.12 environment with uv
 cp .env.example .env                                 # fill in the key yourself (.env is never committed)
 
-uv run python -m app.ingest SAMPLE/*.pdf             # pages.json
-uv run python -m app.markdown SAMPLE/*.pdf           # book.md and structure.json
-uv run python scripts/outline_check.py               # compare headings with the book's own contents page
-uv run python -m app.chunker                         # chunks.json (needs the tokenizer file, see below)
-uv run python -m app.index                           # load the chunks into data/lumen.db (SQLite, BM25)
+uv run python -m app.ingest.extract SAMPLE/*.pdf             # pages.json
+uv run python -m app.ingest.markdown SAMPLE/*.pdf           # book.md and structure.json
+uv run python scripts/review/outline_check.py               # compare headings with the book's own contents page
+uv run python -m app.ingest.chunker                         # chunks.json (needs the tokenizer file, see below)
+uv run python -m app.search.index                           # load the chunks into data/lumen.db (SQLite, BM25)
 uv run python scripts/search.py C111216 "سازش گیرنده‌ها چه فایده‌ای دارد؟"   # try a question
 uv run python -m app.dev_ui                          # a web page to try the search: http://127.0.0.1:8000
 uv run pytest                                        # all tests (about 30 seconds)
@@ -76,9 +89,9 @@ Review scripts (output goes to `data/review/`):
 
 | Script | What it does |
 |---|---|
-| `scripts/outline_check.py` | Headings found in each book and how many entries of its contents page they match. **The first thing to run for a new book** |
-| `scripts/clean_report.py` | What each step of layer 1 changed, with samples |
-| `scripts/make_text_review.py` | 5 random pages of each book for eyeball review |
+| `scripts/review/outline_check.py` | Headings found in each book and how many entries of its contents page they match. **The first thing to run for a new book** |
+| `scripts/review/clean_report.py` | What each step of layer 1 changed, with samples |
+| `scripts/review/make_text_review.py` | 5 random pages of each book for eyeball review |
 | `python -m app.dev_ui` | A page in the browser to try the search: pick a book, type a question, see the chunks with the found words marked, the pages, the heading path and the tokens of the question. Only listens on 127.0.0.1 (the books are copyrighted); development tool, not the product API |
 | `scripts/check_llm.py` | Does the LLM key in `.env` work (standard library only; the key is never printed) |
 
@@ -88,10 +101,10 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 
 ## Code rules that matter
 
-- **Generic for any book.** The four sample PDFs are only for testing. There is no fixed font size or page number in the code; every rule is measured against the body text of the same book. The label words ("فصل", "گفتار", "درس") and the list of box titles (فعالیت, کاردرکلاس...) are at the top of `app/markdown.py` and can be changed for another publisher. Check every new rule on a book it was not tuned on.
+- **Generic for any book.** The four sample PDFs are only for testing. There is no fixed font size or page number in the code; every rule is measured against the body text of the same book. The label words ("فصل", "گفتار", "درس") and the list of box titles (فعالیت, کاردرکلاس...) are at the top of `app/ingest/markdown.py` and can be changed for another publisher. Check every new rule on a book it was not tuned on.
 - **Judge Persian text with tests, not by eye.** Half-spaces, invisible marks and Arabic letter forms cannot be seen in a terminal. In Python files write invisible characters (such as the half-space `U+200C`) as escapes (`"\u200c"`); some tools turn an escape into the invisible character itself.
-- **Any change of `app/analysis` (layer 1 or layer 2) or of the chunker must raise `ANALYSIS_VERSION` (`app/analysis/pipeline.py`, currently 4) or `CHUNKER_VERSION`**, and the data must be rebuilt with `scripts/setup.py` (or ingest, markdown, chunker, then `python -m app.index`). The search index stores the tokens made by the old code while a question is analysed by the new one; raising the version makes `app.index` reload the books.
-- **Handle shekar with care.** Its `WordSpacingNormalizer`, `VerbalSpacingNormalizer` and ya normalizer broke correct words ("یکی از", "در گذشته", "به‌یاد"), so they were dropped and a restricted version of our own in `app/analysis/filters.py` replaced them (D43). `tests/test_clean.py` locks these cases.
+- **Any change of `app/analysis` (layer 1 or layer 2) or of the chunker must raise `ANALYSIS_VERSION` (`app/analysis/pipeline.py`, currently 4) or `CHUNKER_VERSION`**, and the data must be rebuilt with `scripts/setup.py` (or ingest, markdown, chunker, then `python -m app.search.index`). The search index stores the tokens made by the old code while a question is analysed by the new one; raising the version makes `app.search.index` reload the books.
+- **Handle shekar with care.** Its `WordSpacingNormalizer`, `VerbalSpacingNormalizer` and ya normalizer broke correct words ("یکی از", "در گذشته", "به‌یاد"), so they were dropped and a restricted version of our own in `app/analysis/filters.py` replaced them (D43). `tests/analysis/test_clean.py` locks these cases.
 - **MathType symbols** (physics and chemistry formulas) are Private Use characters in the PDF. Their conversion table is `PUA_MAP` in `filters.py` (D41). A meaningful symbol is never dropped; the test `test_no_unknown_mathtype_symbols` fails when it meets a new one.
 - **Fake bold.** Some books (physics) print a text twice on top of itself, so every letter comes out doubled. `ingest` removes a letter printed exactly on top of an equal letter (at most 0.3 pt apart; measured on the physics book only). Measure again for another publisher.
 
@@ -100,7 +113,7 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 - Formulas are scrambled in the PDF and stay that way for now (D9).
 - In the physics book 6 equation numbers have reversed brackets, like `)3-3(`. Minor, not fixed.
 - The line order in `pages.json` is the order of the PDF, so box titles sometimes come last on a page. Only `book.md` puts headings where they sit on the page; its body text still has the PDF order.
-- The stemmer misses a few cases, recorded as `xfail` in `tests/test_tokens.py`: glued "بزرگتر" vs "بزرگ‌تر", "گیاهان" vs "گیاه", "معادلات" vs "معادله", "شیمیایی" vs "شیمی", "مسئله" vs "مساله". Dense search (phase 3) is expected to cover them.
+- The stemmer misses a few cases, recorded as `xfail` in `tests/analysis/test_tokens.py`: glued "بزرگتر" vs "بزرگ‌تر", "گیاهان" vs "گیاه", "معادلات" vs "معادله", "شیمیایی" vs "شیمی", "مسئله" vs "مساله". Dense search (phase 3) is expected to cover them.
 - `ingest` does not report how many doubled letters it removed, so for a new publisher there is no way to tell whether the 0.3 pt limit was right.
 - Chunks: the overlap is whole paragraphs, then whole sentences; it goes down to words (so it can start or end in the middle of a sentence) only when not even one sentence fits in 64 tokens. About 3% of the overlaps are under 16 tokens because the sentence before the border is long. Text after a box lands under the box heading because the end of a box is unknown. `kind=front/back` (cover, glossary) is not implemented.
 - Docling and Marker were not tried for building `book.md` (only `pymupdf4llm` was tried; it reversed the Persian word order and broke "لا", see D47).

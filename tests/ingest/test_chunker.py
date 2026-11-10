@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from app.chunker import Chunker, Config, parse_book
+from app.ingest.chunker import Chunker, Config, parse_book
 
 CONFIG = Config(core_tokens=10, overlap_tokens=3, max_tokens=100, path_tokens=30)
 
@@ -248,7 +248,7 @@ def test_core_offsets_point_at_the_core_even_when_it_repeats_in_the_overlap():
 
 
 def test_page_markers_and_headings_written_by_markdown_py_are_read_back():
-    from app.markdown import build_book, render
+    from app.ingest.markdown import build_book, render
 
     def line(text, y, bold=False, size=14.0, block=0):
         return {"text": text, "size": size, "bold": bold, "bbox": (50.0, y, 400.0, y + size), "block": block, "rel_y": 0.5}
@@ -266,7 +266,7 @@ def test_page_markers_and_headings_written_by_markdown_py_are_read_back():
 
 
 def test_chunks_json_knows_which_book_md_it_came_from(tmp_path):
-    from app.chunker import CHUNKER_VERSION, chunks_are_current, source_hash
+    from app.ingest.chunker import CHUNKER_VERSION, chunks_are_current, source_hash
 
     markdown = md("# الف", "متن.")
     (tmp_path / "book.md").write_text(markdown, encoding="utf-8")
@@ -286,7 +286,7 @@ def test_chunks_json_knows_which_book_md_it_came_from(tmp_path):
 
 
 def test_command_line_explains_a_missing_tokenizer(tmp_path, monkeypatch, capsys):
-    import app.chunker as module
+    import app.ingest.chunker as module
 
     monkeypatch.setattr(module, "TOKENIZER_FILE", tmp_path / "missing.json")
     monkeypatch.setattr(sys, "argv", ["chunker"])
@@ -295,7 +295,7 @@ def test_command_line_explains_a_missing_tokenizer(tmp_path, monkeypatch, capsys
 
 
 def test_command_line_survives_a_book_without_chunks_and_a_missing_book(tmp_path, monkeypatch, capsys):
-    import app.chunker as module
+    import app.ingest.chunker as module
 
     (tmp_path / "tokenizer.json").write_text("{}", encoding="utf-8")
     books = tmp_path / "books"

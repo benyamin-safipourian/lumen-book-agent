@@ -16,8 +16,8 @@ After extraction every page goes through the clean layer of the analysis
 pipeline (app/analysis, D39-D43), and the cleaned text is what gets stored.
 
 Usage:
-    uv run python -m app.ingest SAMPLE/C111216.pdf   # writes data/books/C111216/pages.json
-    uv run python -m app.ingest SAMPLE/*.pdf
+    uv run python -m app.ingest.extract SAMPLE/C111216.pdf   # writes data/books/C111216/pages.json
+    uv run python -m app.ingest.extract SAMPLE/*.pdf
 
 Output: {"analysis_version": N, "pages": [{"page": 1, "text": "..."}, ...]}
 """
@@ -262,7 +262,7 @@ def ingest(pdf_path: Path) -> Path:
 
 def main() -> int:
     if len(sys.argv) < 2:
-        print("usage: python -m app.ingest <book.pdf> [<book.pdf> ...]")
+        print("usage: python -m app.ingest.extract <book.pdf> [<book.pdf> ...]")
         return 1
     for arg in sys.argv[1:]:
         ingest(Path(arg))

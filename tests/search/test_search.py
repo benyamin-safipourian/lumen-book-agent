@@ -10,44 +10,10 @@ import sqlite3
 import pytest
 
 from app.analysis.pipeline import ANALYSIS_VERSION
-from app.chunker import CHUNKER_VERSION, Chunker, Config, chunks_file
+from app.ingest.chunker import CHUNKER_VERSION, Chunker, Config, chunks_file
 from app.search import BookNotLoaded, Hit, open_search
 from app.search.sqlite_bm25 import SqliteBM25, match_expression
-
-MARKDOWN = """<!-- page 5 -->
-
-# فصل ۲ حواس
-
-## گفتار ۱ گیرنده‌های حسی
-
-این آن‌ها پیام را به مغز می‌فرستند.
-
-<!-- page 6 -->
-
-## گفتار ۲ بینایی
-
-چشم نور را دریافت می‌کند. جانوران چشم‌های مرکب دارند. شبکیه پرتوها را به پیام عصبی تبدیل می‌کند.
-
-## گفتار ۳ شنوایی
-
-گوش صدا را می‌شنود. حلزون گوش پیام صدا را می‌فرستد.
-"""
-
-
-def words(text: str) -> int:
-    return len(text.split())
-
-
-def make_book(root, book_id="b1", markdown=MARKDOWN, config=None):
-    """data/books/<book_id>/ with book.md and chunks.json, like app.chunker writes them."""
-    book_dir = root / "books" / book_id
-    book_dir.mkdir(parents=True)
-    (book_dir / "book.md").write_text(markdown, encoding="utf-8")
-    config = config or Config()
-    chunks = Chunker(words, config).chunk_book(markdown, book_id)
-    (book_dir / "chunks.json").write_text(json.dumps(chunks_file(markdown, chunks, config)), encoding="utf-8")
-    return book_dir
-
+from tests.search.helpers import MARKDOWN, make_book, words
 
 @pytest.fixture
 def engine(tmp_path):
@@ -174,7 +140,7 @@ def test_load_refuses_chunks_that_do_not_match_book_md(tmp_path):
 
 
 def test_a_missing_database_is_a_clear_error(tmp_path):
-    with pytest.raises(BookNotLoaded, match="app.index"):
+    with pytest.raises(BookNotLoaded, match="app.search.index"):
         SqliteBM25(tmp_path / "nothing.db").search("b1", "پیام")
 
 
@@ -207,9 +173,9 @@ def test_book_ids_that_differ_only_by_case_do_not_share_a_table(tmp_path):
 def test_an_empty_or_damaged_database_is_book_not_loaded(tmp_path, content):
     (tmp_path / "lumen.db").write_bytes(content)
     engine = SqliteBM25(tmp_path / "lumen.db")
-    with pytest.raises(BookNotLoaded, match="app.index"):
+    with pytest.raises(BookNotLoaded, match="app.search.index"):
         engine.search("b1", "پیام")
-    with pytest.raises(BookNotLoaded, match="app.index"):
+    with pytest.raises(BookNotLoaded, match="app.search.index"):
         engine.books()
 
 

@@ -10,7 +10,7 @@ from typing import Protocol
 
 
 class BookNotLoaded(LookupError):
-    """The book is not in the search index (run `python -m app.index`)."""
+    """The book is not in the search index (run `python -m app.search.index`)."""
 
 
 @dataclass(frozen=True)

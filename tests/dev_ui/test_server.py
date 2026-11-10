@@ -1,4 +1,4 @@
-"""The search page for development (app/dev_ui.py): its two JSON endpoints and the page."""
+"""The search page for development (app/dev_ui/server.py): its two JSON endpoints and the page."""
 
 import json
 import threading
@@ -9,9 +9,9 @@ from http.server import ThreadingHTTPServer
 
 import pytest
 
-import app.dev_ui as ui
+import app.dev_ui.server as ui
 from app.search.sqlite_bm25 import SqliteBM25
-from tests.test_search import MARKDOWN, make_book
+from tests.search.helpers import MARKDOWN, make_book
 
 
 @pytest.fixture

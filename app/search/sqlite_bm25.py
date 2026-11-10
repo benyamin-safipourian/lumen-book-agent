@@ -21,7 +21,7 @@ from pathlib import Path
 
 from app.analysis.pipeline import ANALYSIS_VERSION, query_tokens
 from app.analysis.tokens import search_tokens
-from app.chunker import CHUNKER_VERSION, Config, chunks_are_current
+from app.ingest.chunker import CHUNKER_VERSION, Config, chunks_are_current
 from app.search.base import BookNotLoaded, Hit
 
 log = logging.getLogger("lumen.search")
@@ -37,7 +37,7 @@ CREATE INDEX IF NOT EXISTS chunks_book ON chunks(book_id);
 """
 BOOK_ID = re.compile(r"^[A-Za-z0-9_]+$")  # it becomes part of a table name
 # The layout of the database (tables, names of the FTS tables). Raise it when that changes:
-# a database with another number is wiped and rebuilt by app.index (PRAGMA user_version).
+# a database with another number is wiped and rebuilt by app.search.index (PRAGMA user_version).
 # 1 = fts_<id>, 2 = fts_<hex of the id>
 SCHEMA_VERSION = 2
 
@@ -88,7 +88,7 @@ class SqliteBM25:
         book_id = book_dir.name
         table = _fts(book_id)
         if not chunks_are_current(book_dir, config):
-            raise ValueError(f"{book_dir}/chunks.json is missing or out of date: run `python -m app.chunker {book_id}`")
+            raise ValueError(f"{book_dir}/chunks.json is missing or out of date: run `python -m app.ingest.chunker {book_id}`")
         data = json.loads((book_dir / "chunks.json").read_text(encoding="utf-8"))
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
         with closing(sqlite3.connect(self.db_path)) as con:
@@ -129,17 +129,17 @@ class SqliteBM25:
 
     def _connect(self) -> sqlite3.Connection:
         if not self.db_path.exists():
-            raise BookNotLoaded(f"{self.db_path} does not exist: run `python -m app.index`")
+            raise BookNotLoaded(f"{self.db_path} does not exist: run `python -m app.search.index`")
         con = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
         try:
             con.execute("SELECT 1 FROM books LIMIT 0")
             version = con.execute("PRAGMA user_version").fetchone()[0]
         except sqlite3.Error as error:  # an empty file, or not a database at all
             con.close()
-            raise BookNotLoaded(f"{self.db_path} is empty or damaged ({error}): run `python -m app.index`") from error
+            raise BookNotLoaded(f"{self.db_path} is empty or damaged ({error}): run `python -m app.search.index`") from error
         if version != SCHEMA_VERSION:
             con.close()
-            raise BookNotLoaded(f"{self.db_path} was made by an older version: run `python -m app.index`")
+            raise BookNotLoaded(f"{self.db_path} was made by an older version: run `python -m app.search.index`")
         return con
 
     def books(self) -> list[str]:
@@ -153,7 +153,7 @@ class SqliteBM25:
         started = time.perf_counter()
         with closing(self._connect()) as con:
             if not con.execute("SELECT 1 FROM books WHERE book_id = ?", (book_id,)).fetchone():
-                raise BookNotLoaded(f"{book_id} is not in {self.db_path}: run `python -m app.index {book_id}`")
+                raise BookNotLoaded(f"{book_id} is not in {self.db_path}: run `python -m app.search.index {book_id}`")
             match = match_expression(question)
             if match is None:
                 return []

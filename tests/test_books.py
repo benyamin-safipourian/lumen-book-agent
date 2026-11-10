@@ -12,9 +12,9 @@ from pathlib import Path
 import pytest
 
 from app.analysis.pipeline import clean
-from app.chunker import TOKENIZER_FILE, Chunker, Config, chunks_file, parse_book, token_counter
-from app.ingest import extract_book_lines, extract_pages
-from app.markdown import build_book, outline, render
+from app.ingest.chunker import TOKENIZER_FILE, Chunker, Config, chunks_file, parse_book, token_counter
+from app.ingest.extract import extract_book_lines, extract_pages
+from app.ingest.markdown import build_book, outline, render
 from app.search.sqlite_bm25 import SqliteBM25
 
 PDFS = sorted(Path("SAMPLE").glob("*.pdf"))
@@ -50,7 +50,7 @@ def test_no_arabic_letter_forms(book):
     assert not any(re.search("[كيى]", page) for page in cleaned)
 
 
-# --- book.md (app/markdown.py) ---------------------------------------------
+# --- book.md (app/ingest/markdown.py) ---------------------------------------------
 
 
 WORD = re.compile(r"[ء-يپچژکگی]{2,}")
@@ -88,7 +88,7 @@ def test_book_md_keeps_the_text(structure):
     assert 0.9 <= after / before <= 1.02, f"{after} words of {before}"
 
 
-# --- chunks (app/chunker.py) -----------------------------------------------
+# --- chunks (app/ingest/chunker.py) -----------------------------------------------
 
 
 
@@ -141,7 +141,7 @@ def test_no_chunk_is_oversized_or_cut_inside_a_word(chunked):
 
 
 def test_chunk_pages_cover_the_pages_of_the_book(chunked):
-    # The page markers written by app.markdown must be the ones the chunker reads.
+    # The page markers written by app.ingest.markdown must be the ones the chunker reads.
     _, chunks, structure = chunked
     in_book = {int(n) for n in re.findall(r"<!-- page (\d+)", structure.markdown)}
     in_chunks = {p for c in chunks for p in c["pages"]}

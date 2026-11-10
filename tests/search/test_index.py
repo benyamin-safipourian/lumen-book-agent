@@ -1,4 +1,4 @@
-"""The index command (app/index.py) and the hand-search script (scripts/search.py)."""
+"""The index command (app/search/index.py) and the hand-search script (scripts/search.py)."""
 
 import importlib.util
 import sys
@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-import app.index as index
-from tests.test_search import MARKDOWN, make_book
+import app.search.index as index
+from tests.search.helpers import MARKDOWN, make_book
 
-ROOT = Path(__file__).resolve().parent.parent
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
@@ -74,4 +74,4 @@ def test_search_script_prints_hits_and_explains_a_missing_book(library, monkeypa
     assert "hits" in out and "گفتار ۳ شنوایی" in out
     monkeypatch.setattr(sys, "argv", ["search", "nope", "حلزون"])
     assert script.main() == 1
-    assert "app.index" in capsys.readouterr().out
+    assert "app.search.index" in capsys.readouterr().out

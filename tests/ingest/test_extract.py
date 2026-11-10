@@ -2,7 +2,7 @@
 
 import pytest
 
-from app.ingest import _hair_spaces, _line_chars, _rtl_line
+from app.ingest.extract import _hair_spaces, _line_chars, _rtl_line
 
 HAIR = "\u200a"
 ZWNJ = "\u200c"

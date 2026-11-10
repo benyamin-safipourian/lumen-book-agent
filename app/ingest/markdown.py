@@ -16,7 +16,7 @@ differ (body 12 in chemistry, 14 elsewhere). Boxes (فعالیت، کاردرک�
 found by their fixed titles, because their size differs from book to book.
 
 Usage:
-    uv run python -m app.markdown SAMPLE/C111216.pdf   # data/books/C111216/book.md
+    uv run python -m app.ingest.markdown SAMPLE/C111216.pdf   # data/books/C111216/book.md
 """
 
 import json
@@ -27,8 +27,8 @@ from collections import Counter
 from pathlib import Path
 
 from app.analysis.pipeline import clean
-from app.book_format import heading_line, page_marker
-from app.ingest import extract_book_lines, lines_to_text
+from app.ingest.book_format import heading_line, page_marker
+from app.ingest.extract import extract_book_lines, lines_to_text
 
 ZWNJ = chr(0x200C)
 LETTERS = "ء-يپچژکگی\u06c0"
@@ -375,7 +375,7 @@ def convert(pdf_path: Path) -> Path:
 
 def main() -> int:
     if len(sys.argv) < 2:
-        print("usage: python -m app.markdown <book.pdf> [<book.pdf> ...]")
+        print("usage: python -m app.ingest.markdown <book.pdf> [<book.pdf> ...]")
         return 1
     failed = 0
     for arg in sys.argv[1:]:
