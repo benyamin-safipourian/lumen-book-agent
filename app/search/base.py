@@ -6,6 +6,7 @@ shape, so the agent and the API never change.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 
@@ -31,4 +32,12 @@ class SearchBackend(Protocol):
 
     def books(self) -> list[str]:
         """The books that can be searched."""
+        ...
+
+    def load_book(self, book_dir: Path, force: bool = False) -> str:
+        """Put the chunks of data/books/<id> into the index ("loaded" or "unchanged")."""
+        ...
+
+    def delete_book(self, book_id: str) -> bool:
+        """Remove a book from the index; False when it was not there."""
         ...

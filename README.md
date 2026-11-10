@@ -4,7 +4,7 @@ A study-assistant agent for the Persian textbooks of Khoshkhan Publishing (a cou
 
 A student asks a question about one specific book. The agent answers only from that book and names the source page.
 
-> **First time in this repo?** Read this file, then the design notes: every decision D1-D57 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
+> **First time in this repo?** Read this file, then the design notes: every decision D1-D59 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
 
 ## Status
 
@@ -16,7 +16,8 @@ A student asks a question about one specific book. The agent answers only from t
 | Chunker (`app/ingest/chunker.py`) | done, tested. Open: parent-child retrieval and LLM context sentence | D47 to D51 |
 | Search (BM25 in SQLite, `app/search/`) | done, tested. Swappable engine; Qdrant comes in phase 3 | D53 |
 | Agent v0 (`app/agent/`): one search tool, up to 3 searches, answer with pages | done, tested with a fake LLM and tried on the real one. Slow: 25-45 s per LLM call from this machine | D56 |
-| **API (FastAPI) and the graph (LangGraph)** | **next step** | sections 3, 5.4 |
+| API (`app/api/`): chat, ingest (file or URL, background job), job status, delete, health; key `X-Internal-Key` | done, tested on a real book | D58, D59 |
+| **LangGraph graph, Docker, server** | **next step** | sections 3, 5.5 |
 | Agent loop, API, Docker | not started | sections 3, 5.4, 5.5 |
 
 The phases and the acceptance gate of each phase are in section 7 of the design document.
@@ -51,6 +52,7 @@ The two layers of text analysis (D39, D44):
 
 ```
 app/
+  api/         main.py (FastAPI endpoints, D26), ingest.py (upload, URL, pipeline), jobs.py (job state in SQLite)
   agent/       agent.py (the loop), llm.py (the call of the LLM, openai library), config.py (.env), system_prompt.txt
   ingest/      PDF -> book: extract.py (PDF text), markdown.py (headings), chunker.py, book_format.py
   analysis/    text analysis: layer 1 clean, layer 2 search tokens
@@ -84,6 +86,7 @@ uv run python -m app.ingest.chunker                         # chunks.json (needs
 uv run python -m app.search.index                           # load the chunks into data/lumen.db (SQLite, BM25)
 uv run python scripts/search.py C111216 "سازش گیرنده‌ها چه فایده‌ای دارد؟"   # try a question
 uv run python scripts/ask.py C111216 "سازش گیرنده‌ها چه فایده‌ای دارد؟"   # ask the agent (uses the LLM of .env)
+INTERNAL_KEY=choose-a-key uv run uvicorn app.api.main:create_app --factory --port 8100   # the API; Swagger at /docs
 uv run python -m app.dev_ui                          # a web page to try the search: http://127.0.0.1:8000
 uv run pytest                                        # all tests (about 30 seconds)
 ```
@@ -110,6 +113,20 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 - **Handle shekar with care.** Its `WordSpacingNormalizer`, `VerbalSpacingNormalizer` and ya normalizer broke correct words ("یکی از", "در گذشته", "به‌یاد"), so they were dropped and a restricted version of our own in `app/analysis/filters.py` replaced them (D43). `tests/analysis/test_clean.py` locks these cases.
 - **MathType symbols** (physics and chemistry formulas) are Private Use characters in the PDF. Their conversion table is `PUA_MAP` in `filters.py` (D41). A meaningful symbol is never dropped; the test `test_no_unknown_mathtype_symbols` fails when it meets a new one.
 - **Fake bold.** Some books (physics) print a text twice on top of itself, so every letter comes out doubled. `ingest` removes a letter printed exactly on top of an equal letter (at most 0.3 pt apart; measured on the physics book only). Measure again for another publisher.
+
+## The API
+
+`INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100` (one worker process; Swagger at `/docs`). Every endpoint but `/health` needs the header `X-Internal-Key`; without `INTERNAL_KEY` set, everybody is refused.
+
+| Endpoint | What |
+|---|---|
+| `POST /v1/chat` | `{book_id, question, history?, reader?}` -> `{answer_md, citations, case, trace_id}` |
+| `POST /v1/books/{book_id}/ingest` | form field `file` (a PDF) or `url` -> `202 {job_id}`; the work runs in the background, one book at a time |
+| `GET /v1/ingest-jobs/{job_id}` | `{status: queued/processing/done/failed, pages, error?}` |
+| `DELETE /v1/books/{book_id}` | removes the book from the index and from the disk (`204`) |
+| `GET /health` | `{status, books}` |
+
+Settings (optional): `JOBS_DB` (default `data/jobs.db`), `MAX_PDF_MB` (default 200), `LUMEN_DB`. A URL must be http(s) and point to a public address (no localhost, no inside network). A book id is letters, digits, `_` and `-`, never starting with `-`.
 
 ## A new book
 

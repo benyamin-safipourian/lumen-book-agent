@@ -4,10 +4,13 @@ version = "0.1.0"
 description = "Study-assistant agent for Khoshkhan books"
 requires-python = ">=3.12"
 dependencies = [
+    "fastapi>=0.162.2",
     "openai>=1",
     "pymupdf>=2.1",
+    "python-multipart>=0.0.33",
     "shekar>=1.8.0",
     "tokenizers>=0.23.3",
+    "uvicorn>=0.54.0",
 ]
 
 [dependency-groups]

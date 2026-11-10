@@ -397,6 +397,17 @@ def chunks_are_current(book_dir: Path, config: Config = Config()) -> bool:
     )
 
 
+def write_chunks(stem: str, chunker: "Chunker | None" = None) -> list[dict]:
+    """Cut data/books/<stem>/book.md and write chunks.json next to it. Returns the chunks."""
+    chunker = chunker or Chunker(token_counter())
+    markdown = (BOOKS / stem / "book.md").read_text(encoding="utf-8")
+    chunks = chunker.chunk_book(markdown, stem)
+    (BOOKS / stem / "chunks.json").write_text(
+        json.dumps(chunks_file(markdown, chunks, chunker.config), ensure_ascii=False, indent=1), encoding="utf-8"
+    )
+    return chunks
+
+
 def main() -> int:
     if not TOKENIZER_FILE.exists():
         print(f"tokenizer not found: {TOKENIZER_FILE}\nDownload it first, see 'Running' in README.md.")
@@ -413,11 +424,7 @@ def main() -> int:
             print(f"{stem}: {book_md} not found (run app.ingest.markdown first)")
             failed += 1
             continue
-        markdown = book_md.read_text(encoding="utf-8")
-        chunks = chunker.chunk_book(markdown, stem)
-        (BOOKS / stem / "chunks.json").write_text(
-            json.dumps(chunks_file(markdown, chunks, chunker.config), ensure_ascii=False, indent=1), encoding="utf-8"
-        )
+        chunks = write_chunks(stem, chunker)
         if not chunks:
             print(f"{stem}: 0 chunks (book.md has no text under its headings)")
             continue

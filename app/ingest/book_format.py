@@ -12,8 +12,9 @@ import hashlib
 import re
 from pathlib import Path
 
-# A book id is a folder name and part of a table name of the search database.
-BOOK_ID = re.compile(r"^[A-Za-z0-9_]+$")
+# A book id is a folder name and the base of a table name of the search database (as hex).
+BOOK_ID_PATTERN = r"^[A-Za-z0-9][A-Za-z0-9_-]*$"
+BOOK_ID = re.compile(BOOK_ID_PATTERN)
 PAGE_MARK = re.compile(r"^<!-- page (\d+)")
 HEADING = re.compile(r"^(#{1,6}) (.+)$")
 

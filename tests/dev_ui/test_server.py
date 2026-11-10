@@ -156,7 +156,7 @@ def test_ask_without_llm_settings_is_503_and_a_failing_llm_is_502_without_the_ke
     llm[0] = RuntimeError("missing in .env or the environment: DEEPSEEK_MODEL")
     status, data = get_json(base, "/api/ask", ASK, book="b1", q="پیام")
     assert status == 503 and "DEEPSEEK_MODEL" in data["error"]
-    monkeypatch.setattr(ui, "load_config", lambda: type("C", (), {"api_key": "sk-secret"})())
+    monkeypatch.setattr("app.agent.llm.load_config", lambda: type("C", (), {"api_key": "sk-secret"})())
     llm[0] = ConnectionError("failed with key sk-secret at the server")
     status, data = get_json(base, "/api/ask", ASK, book="b1", q="پیام")
     assert status == 502 and "sk-secret" not in data["error"] and "ConnectionError" in data["error"]

@@ -15,6 +15,7 @@ from app.agent.llm import LLM, Reply
 from app.search import BookNotLoaded, Hit, SearchBackend
 
 MAX_SEARCHES = 3
+MAX_HISTORY = 6  # the last messages of the chat the model sees (D5: the backend keeps the session)
 SOURCES_PER_SEARCH = 6
 NOT_FOUND = "این موضوع در این کتاب پیدا نشد."
 
@@ -61,13 +62,15 @@ def _format(sources: list[Source]) -> str:
     return "\n\n".join(f"[{s.number}] ({_pages(s.hit)} | {' › '.join(s.hit.path)})\n{s.hit.text}" for s in sources)
 
 
-def answer(question: str, book_id: str, engine: SearchBackend, llm: LLM) -> Answer:
+def answer(question: str, book_id: str, engine: SearchBackend, llm: LLM, history: list[dict] | None = None) -> Answer:
     question = question.strip()
     if not question:
         raise ValueError("the question is empty")
     if book_id not in engine.books():  # before the model: a typo must not cost a whole LLM call
         raise BookNotLoaded(f"{book_id} is not in the search index: run `python -m app.search.index {book_id}`")
-    messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": question}]
+    past = [{"role": m["role"], "content": m["content"]} for m in history or []
+            if m.get("role") in ("user", "assistant") and str(m.get("content", "")).strip()]
+    messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}, *past[-MAX_HISTORY:], {"role": "user", "content": question}]
     numbered: list[Source] = []  # every source the model has seen, numbered across the searches
     seen: set[str] = set()
     queries: list[str] = []

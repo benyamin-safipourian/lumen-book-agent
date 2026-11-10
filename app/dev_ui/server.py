@@ -19,8 +19,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from app.agent.agent import answer
-from app.agent.config import load_config
-from app.agent.llm import LLM, openai_llm
+from app.agent.llm import LLM, clean_error, openai_llm
 from app.analysis.pipeline import query_tokens
 from app.analysis.tokens import search_tokens
 from app.search import BookNotLoaded, SearchBackend, open_search
@@ -94,16 +93,6 @@ def ask_response(engine: SearchBackend, llm: LLM, book: str, question: str) -> d
     }
 
 
-def _clean_error(error: Exception) -> str:
-    """The error for the page: short, and without the API key even if a library put it there."""
-    text = f"{type(error).__name__}: {error}"[:300]
-    try:
-        key = load_config().api_key
-    except RuntimeError:
-        return text
-    return text.replace(key, "***")
-
-
 def make_handler(engine: SearchBackend, llm_factory=openai_llm):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):  # no line per request
@@ -163,7 +152,7 @@ def make_handler(engine: SearchBackend, llm_factory=openai_llm):
                 except RuntimeError as error:  # the settings of the LLM are missing
                     self.send_json(503, {"error": str(error)})
                 except Exception as error:  # the LLM did not answer: say so, never crash the page
-                    self.send_json(502, {"error": _clean_error(error)})
+                    self.send_json(502, {"error": clean_error(error)})
             else:
                 self.send_json(404, {"error": "not found"})
 

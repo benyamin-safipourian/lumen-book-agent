@@ -124,6 +124,19 @@ class SqliteBM25:
                 )
         return "loaded"
 
+    def delete_book(self, book_id: str) -> bool:
+        table = _fts(book_id)
+        if not self.db_path.exists():
+            return False
+        with closing(sqlite3.connect(self.db_path)) as con:
+            if con.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
+                return False  # an old layout holds no book of ours; app.index rebuilds it
+            with con:
+                found = con.execute("DELETE FROM books WHERE book_id = ?", (book_id,)).rowcount > 0
+                con.execute("DELETE FROM chunks WHERE book_id = ?", (book_id,))
+                con.execute(f"DROP TABLE IF EXISTS {table}")
+        return found
+
     # --- searching --------------------------------------------------------------
 
     def _connect(self) -> sqlite3.Connection:

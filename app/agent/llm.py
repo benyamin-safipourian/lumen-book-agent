@@ -24,6 +24,16 @@ class Reply:
 LLM = Callable[[list[dict], list[dict] | None], Reply]
 
 
+def clean_error(error: Exception) -> str:
+    """An error for a page or an API answer: short, and without the API key even if a library put it there."""
+    text = f"{type(error).__name__}: {error}"[:300]
+    try:
+        key = load_config().api_key
+    except RuntimeError:
+        return text
+    return text.replace(key, "***")
+
+
 def openai_llm(config: LLMConfig | None = None, timeout: float = 120) -> LLM:
     """The LLM of GapGPT (an OpenAI compatible service, D4) with the openai library.
     The key is read here and goes nowhere else. One call took 24-43 s, so wait long and retry once."""
