@@ -7,7 +7,9 @@
     GET    /health
 
 All but /health need the header X-Internal-Key (the backend of the platform calls us, D18).
-Run:  INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100   (ONE worker process)
+Run:  INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100 [--workers N]
+Many worker processes are fine: chat is threads waiting for the LLM, and the ingest jobs are shared through SQLite
+(one job per book, at most MAX_INGEST_JOBS books processed at the same time in all the processes).
 Swagger: /docs. The agent keeps no session: the backend sends `history` (D5).
 Not here yet: the cases prerequisite/off_topic/clarify (phase 5, the graph).
 """
@@ -32,8 +34,8 @@ from pydantic import BaseModel, Field, StringConstraints
 from app.agent.agent import NOT_FOUND, Answer, answer
 from app.agent.config import read_env_file
 from app.agent.llm import LLM, clean_error, openai_llm
-from app.api.ingest import CHUNK, UPLOADS, fetch_pdf, run_pipeline, write_pdf
-from app.api.jobs import JobStore
+from app.api.ingest import CHUNK, MAX_INGEST_JOBS, UPLOADS, fetch_pdf, run_pipeline, write_pdf
+from app.api.jobs import AlreadyActive, JobStore
 from app.ingest import chunker
 from app.ingest.book_format import BOOK_ID_PATTERN
 from app.search import BookNotLoaded, SearchBackend, open_search
@@ -100,14 +102,14 @@ def to_response(result: Answer, trace_id: str) -> ChatResponse:
 
 
 def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, internal_key: str | None = None,
-               pipeline=run_pipeline, jobs: JobStore | None = None) -> FastAPI:
+               pipeline=run_pipeline, jobs: JobStore | None = None, max_jobs: int = MAX_INGEST_JOBS) -> FastAPI:
     if not log.handlers and not logging.getLogger().handlers:
         logging.basicConfig(level=logging.INFO, format="%(message)s")  # one JSON object per line
     engine = engine or open_search()
     expected = internal_key if internal_key is not None else os.environ.get("INTERNAL_KEY") or read_env_file().get("INTERNAL_KEY")
     jobs = jobs or JobStore(Path(os.environ.get("JOBS_DB", "data/jobs.db")))
-    jobs.fail_interrupted()
-    executor = ThreadPoolExecutor(max_workers=1)  # one book at a time: extraction is heavy and the server is small
+    jobs.reap()  # a job of a process that died is failed
+    executor = ThreadPoolExecutor(max_workers=max_jobs)  # the limit for all the processes is in jobs.claim
 
     @asynccontextmanager
     async def lifespan(_):
@@ -154,7 +156,11 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
 
     def process(job_id: str, book_id: str, pdf: Path, url: str | None) -> None:
         """The background job: (download), extract, book.md, chunks, index; the PDF is kept with the book."""
-        jobs.update(job_id, "processing")
+        while (state := jobs.claim(job_id, max_jobs)) == "wait":  # queued until a slot is free
+            time.sleep(0.5)
+        if state == "gone":  # failed in the meantime (its process was thought dead)
+            shutil.rmtree(pdf.parent, ignore_errors=True)
+            return
         try:
             if url:
                 fetch_pdf(url, pdf)
@@ -176,7 +182,7 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
             raise HTTPException(422, "send exactly one of file or url")
         if url and urlparse(url).scheme not in ("http", "https"):
             raise HTTPException(422, "the URL must be http or https")
-        if jobs.active(book_id):
+        if jobs.active(book_id):  # a quick look, so a big upload is not saved for nothing; jobs.create decides
             raise HTTPException(409, f"{book_id} is already being ingested")
         job_id = uuid.uuid4().hex[:12]
         pdf = UPLOADS / job_id / f"{book_id}.pdf"  # named after the book: its folder is made from the name
@@ -186,7 +192,11 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
             except ValueError as error:
                 shutil.rmtree(pdf.parent, ignore_errors=True)
                 raise HTTPException(413 if "bigger" in str(error) else 415, str(error)) from error
-        jobs.create(book_id, job_id)
+        try:
+            jobs.create(book_id, job_id)  # refused when the book has a job: the check and the insert are one step
+        except AlreadyActive as error:
+            shutil.rmtree(pdf.parent, ignore_errors=True)
+            raise HTTPException(409, f"{book_id} is already being ingested") from error
         executor.submit(process, job_id, book_id, pdf, url)
         return IngestResponse(job_id=job_id)
 

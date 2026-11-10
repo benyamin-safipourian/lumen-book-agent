@@ -176,12 +176,55 @@ def test_unknown_job_and_bad_job_id(env):
     assert client.get("/v1/ingest-jobs/not-a-job-id", headers=KEY).status_code == 422
 
 
-def test_a_job_that_was_running_when_the_service_stopped_is_failed_at_start(env):
+def test_a_job_whose_process_died_is_failed_at_start_but_another_process_job_is_left_alone(env):
+    from tests.api.test_jobs import dead_pid
+
     _, engine, jobs = env
-    job = jobs.create("old")
-    jobs.update(job, "processing")
-    client = client_for(env)
-    assert client.get(f"/v1/ingest-jobs/{job}", headers=KEY).json()["status"] == "failed"
+    gone = jobs.create("old", owner=dead_pid())  # the service that ran it stopped
+    other = jobs.create("running-elsewhere", owner=1)  # pid 1 is alive: another worker of the service, say
+    jobs.update(other, "processing")
+    client = client_for(env)  # starting a worker must not fail the jobs of the others
+    assert client.get(f"/v1/ingest-jobs/{gone}", headers=KEY).json()["status"] == "failed"
+    assert client.get(f"/v1/ingest-jobs/{other}", headers=KEY).json()["status"] == "processing"
+
+
+def test_two_requests_for_one_book_at_once_give_one_job_and_one_409(env):
+    release = threading.Event()
+    client = client_for(env, pipeline=lambda *a: release.wait(10) and 1)
+    codes, start = [], threading.Barrier(2)
+
+    def post():
+        start.wait()
+        codes.append(upload(client, "same").status_code)
+
+    threads = [threading.Thread(target=post) for _ in range(2)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert sorted(codes) == [202, 409]
+    release.set()
+    jobs = env[2]
+    deadline = time.time() + 30
+    while jobs.active("same") and time.time() < deadline:  # the job must end before the test: it writes into data/
+        time.sleep(0.05)
+
+
+def test_the_number_of_books_processed_at_once_is_the_setting(env):
+    release = threading.Event()
+    _, engine, jobs = env
+
+    def run(max_jobs, books):
+        client = TestClient(create_app(engine, lambda: None, internal_key="secret-key", jobs=jobs,
+                                       pipeline=lambda *a: release.wait(10) and 1, max_jobs=max_jobs))
+        ids = [upload(client, name).json()["job_id"] for name in books]
+        time.sleep(0.3)
+        states = [client.get(f"/v1/ingest-jobs/{i}", headers=KEY).json()["status"] for i in ids]
+        release.set()
+        [wait(client, i) for i in ids]
+        release.clear()
+        return states
+
+    assert run(1, ["one-a", "one-b"]) == ["processing", "queued"]  # the second waits for a free slot
+    assert run(2, ["two-a", "two-b"]) == ["processing", "processing"]
 
 
 def test_every_endpoint_but_health_needs_the_key(env):

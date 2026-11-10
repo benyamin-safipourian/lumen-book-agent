@@ -14,6 +14,8 @@ from app.search import SearchBackend
 
 MAX_PDF_BYTES = int(os.environ.get("MAX_PDF_MB", "200")) * 1024 * 1024
 UPLOADS = Path("data/uploads")
+# Ingesting a 285-page book peaked at about 490 MB: the default is one at a time for the shared server.
+MAX_INGEST_JOBS = int(os.environ.get("MAX_INGEST_JOBS", "1"))
 MAX_REDIRECTS = 3
 CHUNK = 1024 * 1024
 

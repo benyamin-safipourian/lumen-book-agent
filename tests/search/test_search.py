@@ -6,6 +6,7 @@ through the same checks.
 
 import json
 import sqlite3
+import threading
 
 import pytest
 
@@ -200,3 +201,26 @@ def test_a_database_with_an_older_layout_is_rebuilt(tmp_path):
     assert engine.search("b1", "حلزون")
     with sqlite3.connect(db) as con:
         assert con.execute("SELECT 1 FROM sqlite_master WHERE name = 'fts_b1'").fetchone() is None
+
+
+def test_searches_go_on_while_a_book_is_loaded_again_and_again(tmp_path):
+    # Many worker processes search while another one ingests: nobody may get "database is locked".
+    engine = SqliteBM25(tmp_path / "lumen.db")
+    book = make_book(tmp_path)
+    engine.load_book(book)
+    errors, stop = [], threading.Event()
+
+    def search():
+        while not stop.is_set():
+            try:
+                assert engine.search("b1", "حلزون")
+            except Exception as error:  # noqa: BLE001
+                errors.append(repr(error))
+
+    readers = [threading.Thread(target=search) for _ in range(4)]
+    [r.start() for r in readers]
+    for _ in range(25):
+        engine.load_book(book, force=True)
+    stop.set()
+    [r.join() for r in readers]
+    assert errors == []

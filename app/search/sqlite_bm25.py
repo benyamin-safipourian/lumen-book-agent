@@ -20,6 +20,7 @@ from pathlib import Path
 
 from app.analysis.pipeline import ANALYSIS_VERSION, query_tokens
 from app.analysis.tokens import search_tokens
+from app.dbutil import enable_wal
 from app.ingest.book_format import BOOK_ID
 from app.ingest.chunker import CHUNKER_VERSION, Config, chunks_are_current
 from app.search.base import BookNotLoaded, Hit
@@ -75,6 +76,12 @@ class SqliteBM25:
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
 
+    def _write_connection(self) -> sqlite3.Connection:
+        """WAL: the searches of the other processes go on while a book is loaded or deleted."""
+        con = sqlite3.connect(self.db_path, timeout=30)  # a second writer waits its turn
+        enable_wal(con)
+        return con
+
     # --- loading ----------------------------------------------------------------
 
     def load_book(self, book_dir: Path, force: bool = False, config: Config = Config()) -> str:
@@ -90,7 +97,7 @@ class SqliteBM25:
             raise ValueError(f"{book_dir}/chunks.json is missing or out of date: run `python -m app.ingest.chunker {book_id}`")
         data = json.loads((book_dir / "chunks.json").read_text(encoding="utf-8"))
         self.db_path.parent.mkdir(parents=True, exist_ok=True)
-        with closing(sqlite3.connect(self.db_path)) as con:
+        with closing(self._write_connection()) as con:
             if con.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
                 log.warning("%s has another layout: rebuilding it (reload the other books too)", self.db_path)
                 _wipe(con)
@@ -128,7 +135,7 @@ class SqliteBM25:
         table = _fts(book_id)
         if not self.db_path.exists():
             return False
-        with closing(sqlite3.connect(self.db_path)) as con:
+        with closing(self._write_connection()) as con:
             if con.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION:
                 return False  # an old layout holds no book of ours; app.index rebuilds it
             with con:
@@ -142,7 +149,8 @@ class SqliteBM25:
     def _connect(self) -> sqlite3.Connection:
         if not self.db_path.exists():
             raise BookNotLoaded(f"{self.db_path} does not exist: run `python -m app.search.index`")
-        con = sqlite3.connect(f"file:{self.db_path}?mode=ro", uri=True)
+        con = sqlite3.connect(self.db_path, timeout=30)
+        con.execute("PRAGMA query_only=ON")  # a search never writes (mode=ro cannot open a WAL database that is idle)
         try:
             con.execute("SELECT 1 FROM books LIMIT 0")
             version = con.execute("PRAGMA user_version").fetchone()[0]

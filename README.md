@@ -4,7 +4,7 @@ A study-assistant agent for the Persian textbooks of Khoshkhan Publishing (a cou
 
 A student asks a question about one specific book. The agent answers only from that book and names the source page.
 
-> **First time in this repo?** Read this file, then the design notes: every decision D1-D59 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
+> **First time in this repo?** Read this file, then the design notes: every decision D1-D60 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
 
 ## Status
 
@@ -116,7 +116,7 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 
 ## The API
 
-`INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100` (one worker process; Swagger at `/docs`). Every endpoint but `/health` needs the header `X-Internal-Key`; without `INTERNAL_KEY` set, everybody is refused.
+`INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100 --workers 2` (Swagger at `/docs`). Any number of worker processes works: a question is a thread waiting for the LLM, and the ingest jobs are shared through SQLite. Memory: an idle worker is about 130 MB; ingesting a 285-page book peaked at about 490 MB. Budget = workers x 130 MB + `MAX_INGEST_JOBS` x 490 MB. Every endpoint but `/health` needs the header `X-Internal-Key`; without `INTERNAL_KEY` set, everybody is refused.
 
 | Endpoint | What |
 |---|---|
@@ -126,7 +126,7 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 | `DELETE /v1/books/{book_id}` | removes the book from the index and from the disk (`204`) |
 | `GET /health` | `{status, books}` |
 
-Settings (optional): `JOBS_DB` (default `data/jobs.db`), `MAX_PDF_MB` (default 200), `LUMEN_DB`. A URL must be http(s) and point to a public address (no localhost, no inside network). A book id is letters, digits, `_` and `-`, never starting with `-`.
+Settings (optional): `MAX_INGEST_JOBS` (books processed at the same time, in all the processes together; default 1), `JOBS_DB` (default `data/jobs.db`), `MAX_PDF_MB` (default 200), `LUMEN_DB`. A URL must be http(s) and point to a public address (no localhost, no inside network). A book id is letters, digits, `_` and `-`, never starting with `-`.
 
 ## A new book
 
