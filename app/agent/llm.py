@@ -1,4 +1,4 @@
-"""One call to the LLM, in a shape that does not depend on LiteLLM (so tests use a fake)."""
+"""One call to the LLM, in a shape that does not depend on the library (so tests use a fake)."""
 
 import json
 from dataclasses import dataclass, field
@@ -24,17 +24,17 @@ class Reply:
 LLM = Callable[[list[dict], list[dict] | None], Reply]
 
 
-def litellm_llm(config: LLMConfig | None = None, timeout: float = 60) -> LLM:
-    """The LLM of GapGPT through LiteLLM. The key is read here and goes nowhere else."""
+def openai_llm(config: LLMConfig | None = None, timeout: float = 120) -> LLM:
+    """The LLM of GapGPT (an OpenAI compatible service, D4) with the openai library.
+    The key is read here and goes nowhere else. One call took 24-43 s, so wait long and retry once."""
     config = config or load_config()
 
     def call(messages: list[dict], tools: list[dict] | None = None) -> Reply:
-        import litellm
+        from openai import OpenAI
 
-        response = litellm.completion(
-            model=config.model, api_base=config.api_base, api_key=config.api_key,
-            messages=messages, tools=tools, temperature=0.2, timeout=timeout,
-        )
+        client = OpenAI(base_url=config.api_base, api_key=config.api_key, timeout=timeout, max_retries=1)
+        extra = {"tools": tools} if tools else {}  # the library does not take tools=None
+        response = client.chat.completions.create(model=config.model, messages=messages, temperature=0.2, **extra)
         message = response.choices[0].message
         calls = []
         for c in message.tool_calls or []:

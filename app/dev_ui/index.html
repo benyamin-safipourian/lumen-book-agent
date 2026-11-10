@@ -211,7 +211,7 @@ async function ask() {
   const started = Date.now();
   const tick = setInterval(() => { status.textContent = `در حال پرسیدن از ایجنت… ${Math.round((Date.now() - started) / 1000)} ثانیه (معمولاً حدود یک دقیقه)`; }, 500);
   try {
-    const response = await fetch("/api/ask?" + new URLSearchParams({ book, q }));
+    const response = await fetch("/api/ask?" + new URLSearchParams({ book, q }), { headers: { "X-Ask": "1" } });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || response.statusText);
     status.textContent = `جواب در ${Math.round(data.ms / 1000)} ثانیه · جست‌وجوهای ایجنت: ${data.queries.join(" ، ") || "—"}`;

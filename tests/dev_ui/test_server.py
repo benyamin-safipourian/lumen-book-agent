@@ -10,6 +10,7 @@ from http.server import ThreadingHTTPServer
 import pytest
 
 import app.dev_ui.server as ui
+from app.agent.llm import Reply, ToolCall
 from app.search.sqlite_bm25 import SqliteBM25
 from tests.search.helpers import MARKDOWN, make_book
 
@@ -29,17 +30,17 @@ def server(tmp_path, monkeypatch):
     httpd.server_close()
 
 
-def get(base, path, **params):
+def get(base, path, headers=None, **params):
     url = base + path + ("?" + urllib.parse.urlencode(params) if params else "")
     try:
-        with urllib.request.urlopen(url) as response:
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {})) as response:
             return response.status, response.headers, response.read()
     except urllib.error.HTTPError as error:
         return error.code, error.headers, error.read()
 
 
-def get_json(base, path, **params):
-    status, headers, body = get(base, path, **params)
+def get_json(base, path, headers=None, **params):
+    status, headers, body = get(base, path, headers, **params)
     assert "application/json" in headers["Content-Type"]
     return status, json.loads(body)
 
@@ -100,7 +101,7 @@ def test_book_info_falls_back_to_the_id(tmp_path, monkeypatch):
 
 # --- the agent (/api/ask) ----------------------------------------------------------
 
-from app.agent.llm import Reply, ToolCall  # noqa: E402
+ASK = {"X-Ask": "1"}  # what the page sends; a web page from elsewhere cannot
 
 
 def fake_llm(*replies):
@@ -109,7 +110,7 @@ def fake_llm(*replies):
 
 
 @pytest.fixture
-def ask_server(tmp_path, monkeypatch):
+def ask_server(tmp_path):
     """A server whose LLM is whatever the test puts in `llm[0]`."""
     llm = [None]
     engine = SqliteBM25(tmp_path / "lumen.db")
@@ -130,7 +131,7 @@ def ask_server(tmp_path, monkeypatch):
 def test_ask_gives_the_answer_with_its_sources_and_pages(ask_server):
     base, llm = ask_server
     llm[0] = fake_llm(Reply("", [ToolCall("1", "search_book", {"query": "حلزون"})]), Reply("حلزون پیام صدا را می‌فرستد [1]."))
-    status, data = get_json(base, "/api/ask", book="b1", q="حلزون چیست؟")
+    status, data = get_json(base, "/api/ask", ASK, book="b1", q="حلزون چیست؟")
     assert status == 200 and data["found"] and data["queries"] == ["حلزون"]
     assert data["answer"].endswith("[1].") and [s["number"] for s in data["sources"]] == [1]
     assert data["sources"][0]["pages"] == [6] and "حلزون" in data["sources"][0]["text"]
@@ -139,7 +140,7 @@ def test_ask_gives_the_answer_with_its_sources_and_pages(ask_server):
 def test_ask_says_when_the_book_has_no_answer(ask_server):
     base, llm = ask_server
     llm[0] = fake_llm(Reply("", [ToolCall("1", "search_book", {"query": "هیچی"})]), Reply("این موضوع در این کتاب پیدا نشد."))
-    status, data = get_json(base, "/api/ask", book="b1", q="چیزی")
+    status, data = get_json(base, "/api/ask", ASK, book="b1", q="چیزی")
     assert status == 200 and data["found"] is False and data["sources"] == []
 
 
@@ -147,20 +148,32 @@ def test_ask_says_when_the_book_has_no_answer(ask_server):
 def test_ask_wrong_requests(ask_server, params, status):
     base, llm = ask_server
     llm[0] = fake_llm(Reply("", [ToolCall("1", "search_book", {"query": "پیام"})]))
-    assert get_json(base, "/api/ask", **params)[0] == status
+    assert get_json(base, "/api/ask", ASK, **params)[0] == status
 
 
 def test_ask_without_llm_settings_is_503_and_a_failing_llm_is_502_without_the_key(ask_server, monkeypatch):
     base, llm = ask_server
     llm[0] = RuntimeError("missing in .env or the environment: DEEPSEEK_MODEL")
-    status, data = get_json(base, "/api/ask", book="b1", q="پیام")
+    status, data = get_json(base, "/api/ask", ASK, book="b1", q="پیام")
     assert status == 503 and "DEEPSEEK_MODEL" in data["error"]
     monkeypatch.setattr(ui, "load_config", lambda: type("C", (), {"api_key": "sk-secret"})())
     llm[0] = ConnectionError("failed with key sk-secret at the server")
-    status, data = get_json(base, "/api/ask", book="b1", q="پیام")
+    status, data = get_json(base, "/api/ask", ASK, book="b1", q="پیام")
     assert status == 502 and "sk-secret" not in data["error"] and "ConnectionError" in data["error"]
 
 
 def test_the_page_has_the_ask_button_and_the_answer_with_source_links():
     page = ui.PAGE.read_text(encoding="utf-8")
     assert 'id="ask"' in page and "/api/ask" in page and "src-" in page
+
+
+def test_a_page_from_elsewhere_cannot_use_the_server(ask_server):
+    base, llm = ask_server
+    llm[0] = fake_llm(Reply("", [ToolCall("1", "search_book", {"query": "پیام"})]))
+    evil = {"Host": "evil.example"}
+    assert get(base, "/", evil)[0] == 403
+    assert get_json(base, "/api/books", evil)[0] == 403
+    assert get_json(base, "/api/search", evil, book="b1", q="پیام")[0] == 403
+    assert get_json(base, "/api/ask", {**evil, **ASK}, book="b1", q="پیام")[0] == 403
+    assert get_json(base, "/api/ask", None, book="b1", q="پیام")[0] == 403  # no X-Ask: a blind cross-site request
+    assert get_json(base, "/api/books", {"Host": "localhost:8000"})[0] == 200

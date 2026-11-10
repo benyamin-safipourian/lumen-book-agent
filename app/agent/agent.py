@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from app.agent.llm import LLM, Reply
-from app.search import Hit, SearchBackend
+from app.search import BookNotLoaded, Hit, SearchBackend
 
 MAX_SEARCHES = 3
 SOURCES_PER_SEARCH = 6
@@ -65,6 +65,8 @@ def answer(question: str, book_id: str, engine: SearchBackend, llm: LLM) -> Answ
     question = question.strip()
     if not question:
         raise ValueError("the question is empty")
+    if book_id not in engine.books():  # before the model: a typo must not cost a whole LLM call
+        raise BookNotLoaded(f"{book_id} is not in the search index: run `python -m app.search.index {book_id}`")
     messages: list[dict] = [{"role": "system", "content": SYSTEM_PROMPT}, {"role": "user", "content": question}]
     numbered: list[Source] = []  # every source the model has seen, numbered across the searches
     seen: set[str] = set()

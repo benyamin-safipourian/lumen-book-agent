@@ -4,7 +4,7 @@ A study-assistant agent for the Persian textbooks of Khoshkhan Publishing (a cou
 
 A student asks a question about one specific book. The agent answers only from that book and names the source page.
 
-> **First time in this repo?** Read this file, then the design notes: every decision D1-D56 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
+> **First time in this repo?** Read this file, then the design notes: every decision D1-D57 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
 
 ## Status
 
@@ -51,7 +51,7 @@ The two layers of text analysis (D39, D44):
 
 ```
 app/
-  agent/       agent.py (the loop), llm.py (LiteLLM call), config.py (.env), system_prompt.txt
+  agent/       agent.py (the loop), llm.py (the call of the LLM, openai library), config.py (.env), system_prompt.txt
   ingest/      PDF -> book: extract.py (PDF text), markdown.py (headings), chunker.py, book_format.py
   analysis/    text analysis: layer 1 clean, layer 2 search tokens
   search/      the search contract (base.py), BM25 in SQLite (sqlite_bm25.py), index.py (loads chunks)

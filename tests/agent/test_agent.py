@@ -6,9 +6,9 @@ import pytest
 
 from app.agent import agent as ag
 from app.agent.agent import NOT_FOUND, answer
-from app.agent.config import load_config
-from app.agent.llm import Reply, ToolCall
-from app.search import Hit
+from app.agent.config import LLMConfig, load_config
+from app.agent.llm import Reply, ToolCall, openai_llm
+from app.search import BookNotLoaded, Hit
 
 
 class Engine:
@@ -117,7 +117,7 @@ def test_the_system_prompt_names_the_not_found_sentence_and_the_limit():
 
 def test_config_comes_from_the_environment_and_never_shows_the_key():
     config = load_config({"GENERAL_API_KEY": "sk-secret", "DEEPSEEK_MODEL": "m1", "base_url": "https://x/v1"})
-    assert config.model == "openai/m1" and config.api_base == "https://x/v1"
+    assert config.model == "m1" and config.api_base == "https://x/v1"
     assert "sk-secret" not in repr(config)
 
 
@@ -131,3 +131,63 @@ def test_a_second_search_that_finds_only_known_chunks_says_so():
     llm = scripted(search_call("سازش"), search_call("سازش گیرنده", "c2"), Reply("[1]"))
     answer("سازش", "b", Engine(), llm)
     assert "قبلا\u064b" in llm.asked[2][0][-1]["content"]
+
+
+def test_an_unknown_book_costs_no_llm_call():
+    llm = scripted()  # it would raise IndexError if it were asked
+    with pytest.raises(BookNotLoaded, match="app.search.index"):
+        answer("سازش", "wrong", Engine(), llm)
+    assert llm.asked == []
+
+
+# --- the adapter of the openai library (a fake client) --------------------------------
+
+
+def fake_client(monkeypatch, message):
+    """Replace openai.OpenAI by a client that returns `message` and remembers how it was made and asked."""
+    from types import SimpleNamespace as NS
+
+    seen = {}
+
+    class Client:
+        def __init__(self, **kwargs):
+            seen["client"] = kwargs
+            self.chat = NS(completions=NS(create=self.create))
+
+        def create(self, **kwargs):
+            seen["request"] = kwargs
+            return NS(choices=[NS(message=message)])
+
+    monkeypatch.setattr("openai.OpenAI", Client)
+    return seen
+
+
+def tool(arguments, id="t1", name="search_book"):
+    from types import SimpleNamespace as NS
+
+    return NS(id=id, function=NS(name=name, arguments=arguments))
+
+
+CONFIG = LLMConfig(model="m1", api_base="https://x/v1", api_key="k")
+
+
+def test_adapter_reads_a_normal_reply_with_a_long_timeout_a_retry_and_no_tools_key(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    seen = fake_client(monkeypatch, NS(content="سلام", tool_calls=None))
+    reply = openai_llm(CONFIG)([{"role": "user", "content": "x"}], None)
+    assert reply == Reply("سلام", [])
+    assert seen["client"] == {"base_url": "https://x/v1", "api_key": "k", "timeout": 120, "max_retries": 1}
+    assert seen["request"]["model"] == "m1" and "tools" not in seen["request"]  # tools=None is not sent
+
+
+def test_adapter_reads_tool_calls_and_survives_bad_arguments(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    message = NS(content=None, tool_calls=[tool('{"query": "سازش"}'), tool("{not json", "t2"), tool("[1, 2]", "t3"), tool(None, "t4")])
+    seen = fake_client(monkeypatch, message)
+    reply = openai_llm(CONFIG)([], ag.TOOLS)
+    assert seen["request"]["tools"] == ag.TOOLS
+    assert reply.content == ""
+    assert reply.tool_calls == [ToolCall("t1", "search_book", {"query": "سازش"}), ToolCall("t2", "search_book", {}),
+                                ToolCall("t3", "search_book", {}), ToolCall("t4", "search_book", {})]

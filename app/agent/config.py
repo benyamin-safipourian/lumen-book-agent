@@ -34,4 +34,4 @@ def load_config(env: dict[str, str] | None = None) -> LLMConfig:
         missing.append("base_url")
     if missing:
         raise RuntimeError(f"missing in .env or the environment: {', '.join(missing)}")
-    return LLMConfig(model=f"openai/{values['DEEPSEEK_MODEL']}", api_base=api_base, api_key=values["GENERAL_API_KEY"])
+    return LLMConfig(model=values["DEEPSEEK_MODEL"], api_base=api_base, api_key=values["GENERAL_API_KEY"])

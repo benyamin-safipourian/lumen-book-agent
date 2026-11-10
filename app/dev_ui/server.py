@@ -20,7 +20,7 @@ from urllib.parse import parse_qs, urlparse
 
 from app.agent.agent import answer
 from app.agent.config import load_config
-from app.agent.llm import LLM, litellm_llm
+from app.agent.llm import LLM, openai_llm
 from app.analysis.pipeline import query_tokens
 from app.analysis.tokens import search_tokens
 from app.search import BookNotLoaded, SearchBackend, open_search
@@ -104,7 +104,7 @@ def _clean_error(error: Exception) -> str:
     return text.replace(key, "***")
 
 
-def make_handler(engine: SearchBackend, llm_factory=litellm_llm):
+def make_handler(engine: SearchBackend, llm_factory=openai_llm):
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):  # no line per request
             pass
@@ -121,7 +121,14 @@ def make_handler(engine: SearchBackend, llm_factory=litellm_llm):
             self.send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
 
         def do_GET(self):
+            # A web page from elsewhere must not use this server: not by name (DNS rebinding), and not
+            # to spend LLM calls (a cross-site request cannot set a custom header without a preflight).
+            host = self.headers.get("Host", "").rsplit(":", 1)[0].strip("[]")
+            if host not in ("127.0.0.1", "localhost", "::1"):
+                return self.send_json(403, {"error": "forbidden host"})
             url = urlparse(self.path)
+            if url.path == "/api/ask" and self.headers.get("X-Ask") != "1":
+                return self.send_json(403, {"error": "forbidden"})
             query = parse_qs(url.query)
             if url.path == "/":
                 self.send(200, PAGE.read_bytes(), "text/html; charset=utf-8")

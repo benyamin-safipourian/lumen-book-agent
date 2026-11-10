@@ -10,7 +10,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from app.agent.agent import answer  # noqa: E402
-from app.agent.llm import litellm_llm  # noqa: E402
+from app.agent.llm import openai_llm  # noqa: E402
 from app.search import BookNotLoaded, open_search  # noqa: E402
 
 
@@ -19,7 +19,7 @@ def main() -> int:
         print(__doc__)
         return 2
     try:
-        result = answer(sys.argv[2], sys.argv[1], open_search(), litellm_llm())
+        result = answer(sys.argv[2], sys.argv[1], open_search(), openai_llm())
     except (BookNotLoaded, RuntimeError, ValueError) as error:
         print(error)
         return 1
