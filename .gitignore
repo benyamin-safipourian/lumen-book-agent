@@ -14,6 +14,9 @@ data/
 #*.pdf
 #!tests/fixtures/**/*.pdf
 
+# Books used only to check how the pipeline does on a book it was not tuned on (never committed).
+SAMPLE/unseen/
+
 # Models and indexes. The small tokenizer file is committed so a fresh clone works
 # (public file of multilingual-e5-small, MIT licence); big models are not.
 models/*

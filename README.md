@@ -4,7 +4,7 @@ A study-assistant agent for the Persian textbooks of Khoshkhan Publishing (a cou
 
 A student asks a question about one specific book. The agent answers only from that book and names the source page.
 
-> **First time in this repo?** Read this file, then the design notes: every decision D1-D54 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
+> **First time in this repo?** Read this file, then the design notes: every decision D1-D55 with its reason, plus the implementation phases. The document is in Persian. A new decision is recorded as a row in the table of its section 2.
 
 ## Status
 
@@ -108,6 +108,11 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 - **MathType symbols** (physics and chemistry formulas) are Private Use characters in the PDF. Their conversion table is `PUA_MAP` in `filters.py` (D41). A meaningful symbol is never dropped; the test `test_no_unknown_mathtype_symbols` fails when it meets a new one.
 - **Fake bold.** Some books (physics) print a text twice on top of itself, so every letter comes out doubled. `ingest` removes a letter printed exactly on top of an equal letter (at most 0.3 pt apart; measured on the physics book only). Measure again for another publisher.
 
+## A new book
+
+`python -m app.ingest.extract` and `python -m app.ingest.markdown` check the book (`app/ingest/health.py`) and print `WARNING` lines, also kept in `pages.json` / `structure.json`:
+a scan (no text layer) is refused; a warning says when the words look garbled, stretched with a repeated letter, written backwards, not Persian, or when there are too few headings. A book id is made from the file name (`The-Fourth-Industrial-Revolution.pdf` -> `The_Fourth_Industrial_Revolution_781ce4`). `SAMPLE/unseen/` is for books the rules were NOT tuned on: run the pipeline on them to see what breaks (not committed).
+
 ## Known problems (so nobody has to rediscover them)
 
 - Formulas are scrambled in the PDF and stay that way for now (D9).
@@ -116,6 +121,7 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 - The stemmer misses a few cases, recorded as `xfail` in `tests/analysis/test_tokens.py`: glued "بزرگتر" vs "بزرگ‌تر", "گیاهان" vs "گیاه", "معادلات" vs "معادله", "شیمیایی" vs "شیمی", "مسئله" vs "مساله". Dense search (phase 3) is expected to cover them.
 - `ingest` does not report how many doubled letters it removed, so for a new publisher there is no way to tell whether the 0.3 pt limit was right.
 - Chunks: the overlap is whole paragraphs, then whole sentences; it goes down to words (so it can start or end in the middle of a sentence) only when not even one sentence fits in 64 tokens. About 3% of the overlaps are under 16 tokens because the sentence before the border is long. Text after a box lands under the box heading because the end of a box is unknown. `kind=front/back` (cover, glossary) is not implemented.
+- Three unseen books were tried (`SAMPLE/unseen/`): a book that stretches letters with a repeated "ت" (9% of the words, no headings found), a Persian translation whose running headers stay in the text (search for its title finds nothing useful), and a scan (needs OCR, not built). Only the first two are warned about, not fixed.
 - Docling and Marker were not tried for building `book.md` (only `pymupdf4llm` was tried; it reversed the Persian word order and broke "لا", see D47).
 
 ## Security

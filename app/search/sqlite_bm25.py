@@ -12,7 +12,6 @@
 
 import json
 import logging
-import re
 import sqlite3
 import time
 from contextlib import closing
@@ -21,6 +20,7 @@ from pathlib import Path
 
 from app.analysis.pipeline import ANALYSIS_VERSION, query_tokens
 from app.analysis.tokens import search_tokens
+from app.ingest.book_format import BOOK_ID
 from app.ingest.chunker import CHUNKER_VERSION, Config, chunks_are_current
 from app.search.base import BookNotLoaded, Hit
 
@@ -35,7 +35,6 @@ CREATE TABLE IF NOT EXISTS chunks (
     path TEXT, pages TEXT, text TEXT, core TEXT, tokens TEXT);
 CREATE INDEX IF NOT EXISTS chunks_book ON chunks(book_id);
 """
-BOOK_ID = re.compile(r"^[A-Za-z0-9_]+$")  # it becomes part of a table name
 # The layout of the database (tables, names of the FTS tables). Raise it when that changes:
 # a database with another number is wiped and rebuilt by app.search.index (PRAGMA user_version).
 # 1 = fts_<id>, 2 = fts_<hex of the id>

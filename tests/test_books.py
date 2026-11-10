@@ -187,3 +187,15 @@ def test_a_chunk_is_found_by_its_own_words(indexed, typing):
     sample = random.Random(1).sample(pool, min(40, len(pool)))
     found = sum(c["id"] in {h.chunk_id for h in engine.search(stem, _question(c["core"], typing), TOP)} for c in sample)
     assert found >= 0.9 * len(sample), f"{found} of {len(sample)}"
+
+
+# --- health checks (app/ingest/health.py) -----------------------------------------
+
+
+def test_the_calibrated_textbooks_raise_no_warning(structure, chunked):
+    # The thresholds were set with these books; a warning here would be a false alarm.
+    from app.ingest.health import heading_problems, page_problems
+
+    texts = [" ".join(line["text"] for line in page) for page in structure.pages]
+    assert page_problems(texts) == ([], [])
+    assert heading_problems(len(structure.pages), len(outline(structure.built))) == []

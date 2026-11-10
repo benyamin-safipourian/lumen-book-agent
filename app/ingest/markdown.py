@@ -27,7 +27,8 @@ from collections import Counter
 from pathlib import Path
 
 from app.analysis.pipeline import clean
-from app.ingest.book_format import heading_line, page_marker
+from app.ingest.book_format import book_id, heading_line, page_marker
+from app.ingest.health import heading_problems, page_problems
 from app.ingest.extract import extract_book_lines, lines_to_text
 
 ZWNJ = chr(0x200C)
@@ -358,18 +359,27 @@ def outline(book: dict) -> list[dict]:
 
 
 def convert(pdf_path: Path) -> Path:
-    book = build_book(extract_book_lines(pdf_path))
-    out_dir = Path("data/books") / pdf_path.stem
+    lines = extract_book_lines(pdf_path)
+    errors, _ = page_problems([" ".join(line["text"] for line in page) for page in lines])
+    if errors:
+        raise ValueError(f"{pdf_path.name}: " + "; ".join(errors))
+    book = build_book(lines)
+    out_dir = Path("data/books") / book_id(pdf_path)
     out_dir.mkdir(parents=True, exist_ok=True)
     (out_dir / "book.md").write_text(render(book), encoding="utf-8")
+    headings = outline(book)
     structure = {
+        "source": pdf_path.name,
+        "warnings": heading_problems(len(book["pages"]), len(headings)),
         "body_size": book["body_size"],
         "toc_pages": [p["page"] for p in book["pages"] if p["toc"]],
-        "outline": outline(book),
+        "outline": headings,
     }
     (out_dir / "structure.json").write_text(json.dumps(structure, ensure_ascii=False, indent=1), encoding="utf-8")
     levels = Counter(h["level"] for h in structure["outline"])
     print(f"{pdf_path.name}: body {book['body_size']:g}, headings per level {dict(sorted(levels.items()))}")
+    for warning in structure["warnings"]:
+        print(f"   WARNING {warning}")
     return out_dir / "book.md"
 
 

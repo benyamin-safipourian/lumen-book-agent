@@ -31,6 +31,8 @@ from pathlib import Path
 import pymupdf
 
 from app.analysis.pipeline import ANALYSIS_VERSION, CLEAN_STEPS, clean_with_report
+from app.ingest.book_format import book_id
+from app.ingest.health import page_problems
 
 HAIR_SPACE = " "
 ZWNJ = "‌"
@@ -248,15 +250,20 @@ def ingest(pdf_path: Path) -> Path:
         text, page_counts, _ = clean_with_report(raw)
         counts.update(page_counts)
         pages.append({"page": i + 1, "text": text})
-    out_dir = Path("data/books") / pdf_path.stem
+    errors, warnings = page_problems([p["text"] for p in pages])
+    if errors:
+        raise ValueError(f"{pdf_path.name}: " + "; ".join(errors))
+    out_dir = Path("data/books") / book_id(pdf_path)
     out_dir.mkdir(parents=True, exist_ok=True)
     out_path = out_dir / "pages.json"
-    book = {"analysis_version": ANALYSIS_VERSION, "pages": pages}
+    book = {"analysis_version": ANALYSIS_VERSION, "warnings": warnings, "pages": pages}
     out_path.write_text(json.dumps(book, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"{pdf_path.name}: {len(pages)} pages -> {out_path}")
     for name, _ in CLEAN_STEPS:
         if counts[name]:
             print(f"   {name}: {counts[name]}")
+    for warning in warnings:
+        print(f"   WARNING {warning}")
     return out_path
 
 
@@ -264,9 +271,14 @@ def main() -> int:
     if len(sys.argv) < 2:
         print("usage: python -m app.ingest.extract <book.pdf> [<book.pdf> ...]")
         return 1
+    failed = 0
     for arg in sys.argv[1:]:
-        ingest(Path(arg))
-    return 0
+        try:
+            ingest(Path(arg))
+        except ValueError as error:  # a scan, for example: the other books go on
+            print(error)
+            failed += 1
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
