@@ -163,8 +163,10 @@ def test_open_search_reads_the_environment(monkeypatch, tmp_path):
 
 def test_book_ids_that_differ_only_by_case_do_not_share_a_table(tmp_path):
     engine = SqliteBM25(tmp_path / "lumen.db")
-    engine.load_book(make_book(tmp_path, "Book1"))
-    engine.load_book(make_book(tmp_path, "book1", MARKDOWN.replace("حلزون", "دلفین")))
+    # Two folders: on Windows the file names Book1 and book1 are the same folder (README, known problems);
+    # what is tested here is the database, where the two ids must stay apart.
+    engine.load_book(make_book(tmp_path / "a", "Book1"))
+    engine.load_book(make_book(tmp_path / "b", "book1", MARKDOWN.replace("حلزون", "دلفین")))
     assert [h.chunk_id.split(":")[0] for h in engine.search("Book1", "حلزون")] == ["Book1"]
     assert engine.search("Book1", "دلفین") == []
     assert [h.chunk_id.split(":")[0] for h in engine.search("book1", "دلفین")] == ["book1"]

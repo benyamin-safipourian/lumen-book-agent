@@ -1,6 +1,7 @@
 """Ingest, job status and delete (section 5.4): uploads, URLs, the background job, the key. No network."""
 
 import json
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -181,7 +182,8 @@ def test_a_job_whose_process_died_is_failed_at_start_but_another_process_job_is_
 
     _, engine, jobs = env
     gone = jobs.create("old", owner=dead_pid())  # the service that ran it stopped
-    other = jobs.create("running-elsewhere", owner=1)  # pid 1 is alive: another worker of the service, say
+    # The parent of this test process is alive on every system (pid 1 is not, on Windows): another worker, say.
+    other = jobs.create("running-elsewhere", owner=os.getppid())
     jobs.update(other, "processing")
     client = client_for(env)  # starting a worker must not fail the jobs of the others
     assert client.get(f"/v1/ingest-jobs/{gone}", headers=KEY).json()["status"] == "failed"

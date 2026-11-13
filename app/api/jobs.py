@@ -7,6 +7,7 @@ Many worker processes share this file, so every rule that must hold for all of t
 """
 
 import os
+import sys
 import sqlite3
 import uuid
 from contextlib import closing
@@ -35,6 +36,8 @@ def _now() -> str:
 
 def _alive(pid: int) -> bool:
     """shortcut: a pid that another process reused after the owner died looks alive; the job then waits until that one ends."""
+    if sys.platform == "win32":
+        return _alive_windows(pid)
     try:
         os.kill(pid, 0)
     except ProcessLookupError:
@@ -42,6 +45,27 @@ def _alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def _alive_windows(pid: int) -> bool:
+    """os.kill(pid, 0) does not test a process on Windows (it raises WinError 87): ask the system instead."""
+    import ctypes
+    from ctypes import wintypes
+
+    query_limited_information, still_active = 0x1000, 259
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    handle = kernel32.OpenProcess(query_limited_information, False, pid)
+    if not handle:
+        # Access denied means the process exists but belongs to someone else; anything else: no such process.
+        return ctypes.get_last_error() == 5
+    try:
+        code = wintypes.DWORD()
+        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
+            return True
+        return code.value == still_active
+    finally:
+        kernel32.CloseHandle(handle)
 
 
 class JobStore:
