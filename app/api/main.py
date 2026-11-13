@@ -155,7 +155,7 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
         return response
 
     def process(job_id: str, book_id: str, pdf: Path, url: str | None) -> None:
-        """The background job: (download), extract, book.md, chunks, index; the PDF is kept with the book."""
+        """The background job: (download), read the PDF, book.md, chunks, index; the PDF is kept with the book."""
         while (state := jobs.claim(job_id, max_jobs)) == "wait":  # queued until a slot is free
             time.sleep(0.5)
         if state == "gone":  # failed in the meantime (its process was thought dead)

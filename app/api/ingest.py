@@ -1,4 +1,4 @@
-"""Getting a PDF into the index: save or download it, then extract -> book.md -> chunks -> index."""
+"""Getting a PDF into the index: save or download it, then read it (Docling + pdftotext) -> book.md -> chunks -> index."""
 
 import ipaddress
 import json
@@ -9,7 +9,8 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
-from app.ingest import chunker, extract, markdown
+from app.ingest import chunker
+from app.ingest import pdf as pdf_reader
 from app.search import SearchBackend
 
 MAX_PDF_BYTES = int(os.environ.get("MAX_PDF_MB", "200")) * 1024 * 1024
@@ -74,8 +75,7 @@ def fetch_pdf(url: str, dest: Path) -> None:
 
 def run_pipeline(pdf: Path, book_id: str, engine: SearchBackend) -> int:
     """All the steps for one book. `pdf` must be named <book_id>.pdf (the folder of the book is made from the name)."""
-    extract.ingest(pdf)
-    markdown.convert(pdf)
+    pdf_reader.convert(pdf)  # pages.json, book.md, structure.json (D61)
     chunker.write_chunks(book_id)
     engine.load_book(chunker.BOOKS / book_id, force=True)
     return len(json.loads((chunker.BOOKS / book_id / "pages.json").read_text(encoding="utf-8"))["pages"])

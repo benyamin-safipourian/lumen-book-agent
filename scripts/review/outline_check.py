@@ -6,7 +6,7 @@ Usage:
 
 Writes data/review/outline.md: the outline of each book and the contents
 entries that no heading matches. The table of contents is the pages that
-app.ingest.markdown found (structure.json: "toc_pages"), read from pages.json.
+app.ingest.pdf found (structure.json: "toc_pages"), read from pages.json.
 """
 
 import json
@@ -16,7 +16,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from app.ingest.markdown import DIGITS, LETTER, _squash  # noqa: E402
+from app.ingest.pdf import DIGITS, LETTER  # noqa: E402
+from app.ingest.pdf import squash as _squash  # noqa: E402
 
 LABEL = re.compile("^(?:فصل|گفتار|درس)\\s*\\S*\\s*[-:ـ]\\s*")
 SECTION_NUMBER = re.compile(f"^[{DIGITS}]+\\s*[-ـ–]+\\s*[{DIGITS}]+\\s*")

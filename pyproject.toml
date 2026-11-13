@@ -13,6 +13,13 @@ dependencies = [
     "uvicorn>=0.54.0",
 ]
 
+[project.optional-dependencies]
+# Reading a book PDF (D61): Docling finds the blocks, headings and their levels. Heavy (about 1.5 GB,
+# 3 GB of RAM per book), so it is only needed on the machine that ingests books: uv sync --extra layout
+layout = [
+    "docling>=2.150.0",
+]
+
 [dependency-groups]
 dev = [
     "pytest>=9.2.0",

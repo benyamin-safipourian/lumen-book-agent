@@ -247,18 +247,17 @@ def test_core_offsets_point_at_the_core_even_when_it_repeats_in_the_overlap():
         assert c["text"][c["core_start"] : c["core_end"]] == c["core"]
 
 
-def test_page_markers_and_headings_written_by_markdown_py_are_read_back():
-    from app.ingest.markdown import build_book, render
+def test_page_markers_and_headings_written_by_the_pdf_reader_are_read_back():
+    from app.ingest.pdf import Block, build, render
 
-    def line(text, y, bold=False, size=14.0, block=0):
-        return {"text": text, "size": size, "bold": bold, "bbox": (50.0, y, 400.0, y + size), "block": block, "rel_y": 0.5}
-
-    pages = []
+    blocks = []
     for n in range(1, 4):
-        pages.append(
-            [line("فصل ۲", 60, True, 24, 1), line("حواس", 90, True, 28, 2), line(f"متن صفحه {n}.", 200 + n, block=3)]
-        )
-    markdown = render(build_book(pages))
+        blocks += [
+            Block(n, "section_header", (10, 10, 100, 30), "فصل ۲", 24),
+            Block(n, "section_header", (10, 40, 100, 60), "حواس", 28),
+            Block(n, "text", (10, 70, 100, 90), f"متن صفحه {n}.", 14),
+        ]
+    markdown = render(build(blocks, 3, 14.0))
     sections = parse_book(markdown)
     assert sections[0].path == ["فصل ۲ حواس"]
     chunks = Chunker(words).chunk_book(markdown, "b")

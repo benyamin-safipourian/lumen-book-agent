@@ -3,7 +3,7 @@
 import pymupdf
 import pytest
 
-from app.ingest import extract, markdown
+from app.ingest import pdf
 from app.ingest.book_format import BOOK_ID, book_id
 from app.ingest.health import heading_problems, page_problems
 
@@ -57,14 +57,19 @@ def test_book_ids_are_stable_and_never_collide():
     assert book_id("آ.pdf") != book_id("ب.pdf")
 
 
-@pytest.mark.parametrize("step", [extract.ingest, markdown.convert])
-def test_a_pdf_without_text_is_refused_by_both_steps(tmp_path, monkeypatch, step):
-    pdf = tmp_path / "اسکن.pdf"
+def test_a_pdf_without_text_is_refused_before_the_layout_model(tmp_path, monkeypatch):
+    try:
+        pdf.pdftotext()
+    except RuntimeError as error:
+        pytest.skip(str(error))
+    pdf._converter.cache_clear()
+    monkeypatch.setattr(pdf, "_converter", lambda: pytest.fail("the slow layout model must not run on a scan"))
+    scan = tmp_path / "اسکن.pdf"
     doc = pymupdf.open()
     for _ in range(5):
         doc.new_page()
-    doc.save(pdf)
+    doc.save(scan)
     monkeypatch.chdir(tmp_path)
     with pytest.raises(ValueError, match="OCR"):
-        step(pdf)
+        pdf.convert(scan)
     assert not (tmp_path / "data").exists()  # nothing half written

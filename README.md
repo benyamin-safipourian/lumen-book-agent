@@ -10,15 +10,13 @@ A student asks a question about one specific book. The agent answers only from t
 
 | Part | State | Decisions |
 |---|---|---|
-| PDF text extraction (`app/ingest/extract.py`) | done, tested | D36 |
+| Reading the PDF (`app/ingest/pdf.py`): Docling for blocks and heading levels, Xpdf `pdftotext` for the text | done, tested | D61 (replaces D36, D46) |
 | Layer 1 cleaning and layer 2 search tokens (`app/analysis/`) | done, tested | D39 to D45 |
-| Book structure and `book.md` (`app/ingest/markdown.py`) | done, tested | D46 |
 | Chunker (`app/ingest/chunker.py`) | done, tested. Open: parent-child retrieval and LLM context sentence | D47 to D51 |
 | Search (BM25 in SQLite, `app/search/`) | done, tested. Swappable engine; Qdrant comes in phase 3 | D53 |
 | Agent v0 (`app/agent/`): one search tool, up to 3 searches, answer with pages | done, tested with a fake LLM and tried on the real one. Slow: 25-45 s per LLM call from this machine | D56 |
 | API (`app/api/`): chat, ingest (file or URL, background job), job status, delete, health; key `X-Internal-Key` | done, tested on a real book | D58, D59 |
 | **LangGraph graph, Docker, server** | **next step** | sections 3, 5.5 |
-| Agent loop, API, Docker | not started | sections 3, 5.4, 5.5 |
 
 The phases and the acceptance gate of each phase are in section 7 of the design document.
 
@@ -26,14 +24,12 @@ The phases and the acceptance gate of each phase are in section 7 of the design 
 
 ```
 SAMPLE/<book>.pdf
-   |  app/ingest/extract.py       extraction: right-to-left order, ligatures, doubled letters (fake bold),
-   v                      size and bold of every line
-data/books/<book>/pages.json      clean text of each page   (layer 1: app/analysis/pipeline.clean)
-   |
-   |  app/ingest/markdown.py     headings from bold + size relative to the body text of the same book
-   v
+   |  app/ingest/pdf.py           Docling: blocks of each page in reading order (heading + level, paragraph,
+   |                              box, caption, header/footer, contents); Xpdf pdftotext: the text of each block;
+   v                              small repairs (half-space, loose marks), then layer 1 (pipeline.clean)
+data/books/<book>/pages.json      clean text of each page
 data/books/<book>/book.md         text with # headings and <!-- page N | printed M --> markers
-data/books/<book>/structure.json  outline of headings (level, page, text)
+data/books/<book>/structure.json  outline of headings (level, page, text), contents pages
    |
    |  app/ingest/chunker.py      chunk border = heading; paragraph > sentence > word inside a section;
    v                      350 tokens + 64 overlap each side, real tokenizer, whole text < 505
@@ -54,7 +50,7 @@ The two layers of text analysis (D39, D44):
 app/
   api/         main.py (FastAPI endpoints, D26), ingest.py (upload, URL, pipeline), jobs.py (job state in SQLite)
   agent/       agent.py (the loop), llm.py (the call of the LLM, openai library), config.py (.env), system_prompt.txt
-  ingest/      PDF -> book: extract.py (PDF text), markdown.py (headings), chunker.py, book_format.py
+  ingest/      PDF -> book: pdf.py (Docling + pdftotext), chunker.py, book_format.py, health.py
   analysis/    text analysis: layer 1 clean, layer 2 search tokens
   search/      the search contract (base.py), BM25 in SQLite (sqlite_bm25.py), index.py (loads chunks)
   dev_ui/      a local page to try the search
@@ -65,13 +61,15 @@ SAMPLE/        the sample books (PDF)        models/   the tokenizer        data
 
 ## Running
 
-**Fresh clone:** the books (`SAMPLE/`) and the tokenizer (`models/e5-small/`) are in git, so nothing has to be downloaded. Install `uv`, copy your `.env` by hand (the secret key is the only thing that is not in git), then:
+**Fresh clone:** the books (`SAMPLE/`) and the tokenizer (`models/e5-small/`) are in git. Install `uv`, copy your `.env` by hand (the secret key is the only thing that is not in git), then:
 
 ```bash
-uv sync
-uv run python scripts/setup.py     # ingest -> book.md -> chunks -> search database, for every book in SAMPLE/ (about half a minute)
+uv sync --extra layout             # with Docling (about 1.5 GB); its models download on the first book
+uv run python scripts/setup.py     # read -> book.md -> chunks -> search database, for every book in SAMPLE/ (a few minutes a book)
 uv run pytest
 ```
+
+**pdftotext must be Xpdf's, not Poppler's** (D61). Poppler's pdftotext, the usual Linux package (`poppler-utils`), writes "مثالً" for "مثلاً". On Windows, Git for Windows ships Xpdf's (`mingw64/bin/pdftotext`); on Linux, take the command line tools from xpdfreader.com. `PDFTOTEXT=<path>` picks one; `app.ingest.pdf` refuses Poppler's.
 
 The steps one by one:
 
@@ -79,8 +77,7 @@ The steps one by one:
 uv sync                                              # Python 3.12 environment with uv
 cp .env.example .env                                 # fill in the key yourself (.env is never committed)
 
-uv run python -m app.ingest.extract SAMPLE/*.pdf             # pages.json
-uv run python -m app.ingest.markdown SAMPLE/*.pdf           # book.md and structure.json
+uv run python -m app.ingest.pdf SAMPLE/*.pdf                # pages.json, book.md and structure.json
 uv run python scripts/review/outline_check.py               # compare headings with the book's own contents page
 uv run python -m app.ingest.chunker                         # chunks.json (needs the tokenizer file, see below)
 uv run python -m app.search.index                           # load the chunks into data/lumen.db (SQLite, BM25)
@@ -107,16 +104,16 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 
 ## Code rules that matter
 
-- **Generic for any book.** The four sample PDFs are only for testing. There is no fixed font size or page number in the code; every rule is measured against the body text of the same book. The label words ("فصل", "گفتار", "درس") and the list of box titles (فعالیت, کاردرکلاس...) are at the top of `app/ingest/markdown.py` and can be changed for another publisher. Check every new rule on a book it was not tuned on.
+- **Generic for any book.** The sample PDFs are only for testing. Reading the PDF is left to ready-made tools (Docling, Xpdf `pdftotext`, D61) instead of rules tuned on our books. The few rules of our own (label words "فصل", "گفتار", "درس" and the list of box titles فعالیت, کاردرکلاس...) are at the top of `app/ingest/pdf.py` and can be changed for another publisher. Check every new rule on a book it was not tuned on.
 - **Judge Persian text with tests, not by eye.** Half-spaces, invisible marks and Arabic letter forms cannot be seen in a terminal. In Python files write invisible characters (such as the half-space `U+200C`) as escapes (`"\u200c"`); some tools turn an escape into the invisible character itself.
-- **Any change of `app/analysis` (layer 1 or layer 2) or of the chunker must raise `ANALYSIS_VERSION` (`app/analysis/pipeline.py`, currently 4) or `CHUNKER_VERSION`**, and the data must be rebuilt with `scripts/setup.py` (or ingest, markdown, chunker, then `python -m app.search.index`). The search index stores the tokens made by the old code while a question is analysed by the new one; raising the version makes `app.search.index` reload the books.
+- **Any change of `app/analysis` (layer 1 or layer 2) or of the chunker must raise `ANALYSIS_VERSION` (`app/analysis/pipeline.py`, currently 5) or `CHUNKER_VERSION`**, and the data must be rebuilt with `scripts/setup.py` (or `python -m app.ingest.pdf`, the chunker, then `python -m app.search.index`). The search index stores the tokens made by the old code while a question is analysed by the new one; raising the version makes `app.search.index` reload the books.
 - **Handle shekar with care.** Its `WordSpacingNormalizer`, `VerbalSpacingNormalizer` and ya normalizer broke correct words ("یکی از", "در گذشته", "به‌یاد"), so they were dropped and a restricted version of our own in `app/analysis/filters.py` replaced them (D43). `tests/analysis/test_clean.py` locks these cases.
 - **MathType symbols** (physics and chemistry formulas) are Private Use characters in the PDF. Their conversion table is `PUA_MAP` in `filters.py` (D41). A meaningful symbol is never dropped; the test `test_no_unknown_mathtype_symbols` fails when it meets a new one.
-- **Fake bold.** Some books (physics) print a text twice on top of itself, so every letter comes out doubled. `ingest` removes a letter printed exactly on top of an equal letter (at most 0.3 pt apart; measured on the physics book only). Measure again for another publisher.
+- **pdftotext must be Xpdf's** (see Running). `test_the_installed_pdftotext_is_xpdf` and `test_lam_alef_is_not_broken` fail when Poppler's is installed.
 
 ## The API
 
-`INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100 --workers 2` (Swagger at `/docs`). Any number of worker processes works: a question is a thread waiting for the LLM, and the ingest jobs are shared through SQLite. Memory: an idle worker is about 130 MB; ingesting a 285-page book peaked at about 490 MB. Budget = workers x 130 MB + `MAX_INGEST_JOBS` x 490 MB. Every endpoint but `/health` needs the header `X-Internal-Key`; without `INTERNAL_KEY` set, everybody is refused.
+`INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100 --workers 2` (Swagger at `/docs`). Any number of worker processes works: a question is a thread waiting for the LLM, and the ingest jobs are shared through SQLite. Memory: an idle worker is about 130 MB; ingesting a book loads Docling and peaks at about 3.2 GB (a 119-page book, D61), so ingest runs on a machine with enough RAM, not on the small shared server. Budget = workers x 130 MB + `MAX_INGEST_JOBS` x 3.2 GB. An upload needs the `layout` extra and Xpdf `pdftotext` on that machine; without them the job fails with a message saying what to install. Every endpoint but `/health` needs the header `X-Internal-Key`; without `INTERNAL_KEY` set, everybody is refused.
 
 | Endpoint | What |
 |---|---|
@@ -130,19 +127,19 @@ Settings (optional): `MAX_INGEST_JOBS` (books processed at the same time, in all
 
 ## A new book
 
-`python -m app.ingest.extract` and `python -m app.ingest.markdown` check the book (`app/ingest/health.py`) and print `WARNING` lines, also kept in `pages.json` / `structure.json`:
+`python -m app.ingest.pdf` checks the book (`app/ingest/health.py`) and print `WARNING` lines, also kept in `pages.json` / `structure.json`:
 a scan (no text layer) is refused; a warning says when the words look garbled, stretched with a repeated letter, written backwards, not Persian, or when there are too few headings. A book id is made from the file name (`The-Fourth-Industrial-Revolution.pdf` -> `The_Fourth_Industrial_Revolution_781ce4`). `SAMPLE/unseen/` is for books the rules were NOT tuned on: run the pipeline on them to see what breaks (not committed).
 
 ## Known problems (so nobody has to rediscover them)
 
 - Formulas are scrambled in the PDF and stay that way for now (D9).
+- On Windows (case-insensitive file names) two book ids that differ only by case (`Book1`, `book1`) share one folder in `data/books/`; the search database keeps them apart. Not a problem on the Linux server.
 - In the physics book 6 equation numbers have reversed brackets, like `)3-3(`. Minor, not fixed.
-- The line order in `pages.json` is the order of the PDF, so box titles sometimes come last on a page. Only `book.md` puts headings where they sit on the page; its body text still has the PDF order.
+- Docling's reading order is followed as it is; a box or a figure label can land between two paragraphs of the main text.
 - The stemmer misses a few cases, recorded as `xfail` in `tests/analysis/test_tokens.py`: glued "بزرگتر" vs "بزرگ‌تر", "گیاهان" vs "گیاه", "معادلات" vs "معادله", "شیمیایی" vs "شیمی", "مسئله" vs "مساله". Dense search (phase 3) is expected to cover them.
-- `ingest` does not report how many doubled letters it removed, so for a new publisher there is no way to tell whether the 0.3 pt limit was right.
 - Chunks: the overlap is whole paragraphs, then whole sentences; it goes down to words (so it can start or end in the middle of a sentence) only when not even one sentence fits in 64 tokens. About 3% of the overlaps are under 16 tokens because the sentence before the border is long. Text after a box lands under the box heading because the end of a box is unknown. `kind=front/back` (cover, glossary) is not implemented.
 - Three unseen books were tried (`SAMPLE/unseen/`): a book that stretches letters with a repeated "ت" (9% of the words, no headings found), a Persian translation whose running headers stay in the text (search for its title finds nothing useful), and a scan (needs OCR, not built). Only the first two are warned about, not fixed.
-- Docling and Marker were not tried for building `book.md` (only `pymupdf4llm` was tried; it reversed the Persian word order and broke "لا", see D47).
+- Tools compared for reading the PDF (D61): Xpdf `pdftotext` + Docling chosen; pdfplumber, python-bidi, Poppler `pdftotext`, Docling alone or with pypdfium, pdf-inspector and MinerU were worse on Persian; Marker was not tried.
 
 ## Security
 

@@ -413,7 +413,7 @@ def main() -> int:
         print(f"tokenizer not found: {TOKENIZER_FILE}\nDownload it first, see 'Running' in README.md.")
         return 1
     if not BOOKS.is_dir():
-        print(f"{BOOKS} not found: run from the root of the repo, after app.ingest.extract and app.ingest.markdown.")
+        print(f"{BOOKS} not found: run from the root of the repo, after app.ingest.pdf.")
         return 1
     stems = sys.argv[1:] or sorted(p.name for p in BOOKS.iterdir() if (p / "book.md").exists())
     chunker = Chunker(token_counter())
@@ -421,7 +421,7 @@ def main() -> int:
     for stem in stems:
         book_md = BOOKS / stem / "book.md"
         if not book_md.exists():
-            print(f"{stem}: {book_md} not found (run app.ingest.markdown first)")
+            print(f"{stem}: {book_md} not found (run app.ingest.pdf first)")
             failed += 1
             continue
         chunks = write_chunks(stem, chunker)

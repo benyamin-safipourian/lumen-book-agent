@@ -14,7 +14,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
 from app.analysis.pipeline import CLEAN_STEPS, clean_with_report  # noqa: E402
-from app.ingest.extract import extract_pages  # noqa: E402
+from app.ingest.pdf import repair, run_pdftotext  # noqa: E402
 
 SAMPLES = 15
 
@@ -25,7 +25,7 @@ def main() -> int:
     leftover_pua: Counter = Counter()
     for path in sorted(Path("SAMPLE").glob("*.pdf")):
         book: Counter = Counter()
-        for raw in extract_pages(path):
+        for raw in map(repair, run_pdftotext(path)):  # the raw text, before the clean layer
             text, counts, diff = clean_with_report(raw)
             book.update(counts)
             for name, pairs in diff.items():
