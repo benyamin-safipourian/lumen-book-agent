@@ -50,3 +50,7 @@ build/
 .vscode/
 .idea/
 .DS_Store
+
+# Local notes of the owner (project state and work log), not shared
+state.md
+log.md
