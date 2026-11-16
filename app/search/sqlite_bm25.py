@@ -18,8 +18,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
-from app.analysis.pipeline import ANALYSIS_VERSION, query_tokens
-from app.analysis.tokens import search_tokens
+from app.analysis.pipeline import ANALYSIS_VERSION, lexical_tokens
 from app.dbutil import enable_wal
 from app.ingest.book_format import BOOK_ID
 from app.ingest.chunker import CHUNKER_VERSION, Config, chunks_are_current
@@ -61,12 +60,12 @@ def _fts(book_id: str) -> str:
 
 def index_tokens(path: list[str], core: str) -> str:
     """The search tokens of a chunk: heading path + core, never the overlap."""
-    return " ".join(search_tokens(" ".join(path) + " " + core))
+    return " ".join(lexical_tokens(" ".join(path) + " " + core))
 
 
 def match_expression(question: str) -> str | None:
     """An FTS5 query from a question: its tokens, each quoted, joined by OR."""
-    tokens = list(dict.fromkeys(query_tokens(question)))
+    tokens = list(dict.fromkeys(lexical_tokens(question)))
     if not tokens:
         return None
     return " OR ".join('"' + t.replace('"', '""') + '"' for t in tokens)

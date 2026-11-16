@@ -4,8 +4,15 @@ Layer 1, ``clean``: tidies the extracted text without changing its meaning.
 Its output is stored and shown to students in quotes.
 
 Layer 2, ``search_tokens`` (app/analysis/tokens.py): simplified tokens used
-only for finding pages. ``query_tokens`` runs a student question through both
-layers, so questions and book text are processed identically.
+only for finding pages.
+
+``lexical_tokens`` is THE lexical pipeline: book text (when it is indexed) and a
+student question (when it is searched) both go through it and nothing else, so the
+two always give the same tokens for the same words. Its steps, in order:
+
+    NFC -> Arabic letters to Persian (ي ك) -> ...rest of layer 1 (clean)
+    -> drop diacritics -> tokenizer (a number and a Persian word glued together are two tokens)
+    -> stopwords -> stemmer -> split at half-space -> unify alef / hamza / heh (after the stemmer, D44)
 """
 
 from collections import Counter
@@ -19,7 +26,7 @@ from app.analysis.tokens import search_tokens
 # Raise it on ANY change of app/analysis: layer 1 (the stored text) or layer 2 (the search
 # tokens: stemmer, stopwords...). The search index stores it and app.search.index reloads a book
 # when it differs, so the index never keeps tokens made by older code.
-ANALYSIS_VERSION = 5  # 5: the stored text now comes from Docling + pdftotext (D61)
+ANALYSIS_VERSION = 6  # 5: text from Docling + pdftotext (D61); 6: one lexical pipeline, numbers split from words (D62)
 
 # Order matters: digit_tatweel must see the tatweel before anything else, and
 # presentation forms / control characters must be gone before shekar runs.
@@ -50,9 +57,10 @@ def clean(text: str) -> str:
     return text
 
 
-def query_tokens(question: str) -> list[str]:
-    """A student's question -> search tokens (layer 1, then layer 2)."""
-    return search_tokens(clean(question))
+def lexical_tokens(text: str) -> list[str]:
+    """Any text -> search tokens: layer 1, then layer 2. The one pipeline for books and questions.
+    clean() gives the same text when run twice, so stored (already clean) book text can go in too."""
+    return search_tokens(clean(text))
 
 
 def _changed_words(before: str, after: str) -> list[tuple[str, str]]:

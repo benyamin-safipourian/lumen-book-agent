@@ -20,8 +20,7 @@ from urllib.parse import parse_qs, urlparse
 
 from app.agent.agent import answer
 from app.agent.llm import LLM, clean_error, openai_llm
-from app.analysis.pipeline import query_tokens
-from app.analysis.tokens import search_tokens
+from app.analysis.pipeline import lexical_tokens
 from app.search import BookNotLoaded, SearchBackend, open_search
 
 PAGE = Path(__file__).with_name("index.html")
@@ -45,7 +44,7 @@ def marked_words(text: str, tokens: set[str]) -> list[str]:
     found = []
     for word in dict.fromkeys(text.split()):
         stripped = word.strip(WORD_EDGES)
-        if stripped and tokens & set(search_tokens(stripped)):
+        if stripped and tokens & set(lexical_tokens(stripped)):
             found.append(stripped)
     return found
 
@@ -53,7 +52,7 @@ def marked_words(text: str, tokens: set[str]) -> list[str]:
 def search_response(engine: SearchBackend, book: str, question: str, k: int) -> dict:
     started = time.perf_counter()
     hits = engine.search(book, question, k)
-    tokens = list(dict.fromkeys(query_tokens(question)))
+    tokens = list(dict.fromkeys(lexical_tokens(question)))
     wanted = set(tokens)
     return {
         "book": book,

@@ -37,12 +37,12 @@ data/books/<book>/chunks.json     text, core, search_text (heading path + text),
    |
    |  app/search/index.py          chunks -> SQLite (data/lumen.db), one FTS5 table per book
    v                      BM25 tokens = heading path + core (no overlap), layer 2
-search (app/search, BM25; the question goes through pipeline.query_tokens) -> agent
+search (app/search, BM25; the question goes through pipeline.lexical_tokens, like the book) -> agent
 ```
 
 The two layers of text analysis (D39, D44):
 - **Layer 1 (`clean`)**: the text that is stored and shown to the student. Unicode and punctuation normalisation that never changes the meaning.
-- **Layer 2 (`search_tokens`)**: the BM25 tokens. Always applied on the output of layer 1 (`query_tokens(q) = search_tokens(clean(q))`), so that how a student types a word gives the same tokens as how the book writes it. Stemming uses shekar, but unifying alef/hamza/heh happens **after** stemming, because shekar's stemmer only accepts stems that are in its vocabulary.
+- **Layer 2 (`search_tokens`)**: the BM25 tokens. Always applied on the output of layer 1: `lexical_tokens(text) = search_tokens(clean(text))` is the one lexical pipeline that both the book text (indexing) and the question (search) go through (D62), so that how a student types a word gives the same tokens as how the book writes it. Stemming uses shekar, but unifying alef/hamza/heh happens **after** stemming, because shekar's stemmer only accepts stems that are in its vocabulary.
 
 ## Layout
 
@@ -106,7 +106,7 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 
 - **Generic for any book.** The sample PDFs are only for testing. Reading the PDF is left to ready-made tools (Docling, Xpdf `pdftotext`, D61) instead of rules tuned on our books. The few rules of our own (label words "فصل", "گفتار", "درس" and the list of box titles فعالیت, کاردرکلاس...) are at the top of `app/ingest/pdf.py` and can be changed for another publisher. Check every new rule on a book it was not tuned on.
 - **Judge Persian text with tests, not by eye.** Half-spaces, invisible marks and Arabic letter forms cannot be seen in a terminal. In Python files write invisible characters (such as the half-space `U+200C`) as escapes (`"\u200c"`); some tools turn an escape into the invisible character itself.
-- **Any change of `app/analysis` (layer 1 or layer 2) or of the chunker must raise `ANALYSIS_VERSION` (`app/analysis/pipeline.py`, currently 5) or `CHUNKER_VERSION`**, and the data must be rebuilt with `scripts/setup.py` (or `python -m app.ingest.pdf`, the chunker, then `python -m app.search.index`). The search index stores the tokens made by the old code while a question is analysed by the new one; raising the version makes `app.search.index` reload the books.
+- **Any change of `app/analysis` (layer 1 or layer 2) or of the chunker must raise `ANALYSIS_VERSION` (`app/analysis/pipeline.py`, currently 6) or `CHUNKER_VERSION`**, and the data must be rebuilt with `scripts/setup.py` (or `python -m app.ingest.pdf`, the chunker, then `python -m app.search.index`). The search index stores the tokens made by the old code while a question is analysed by the new one; raising the version makes `app.search.index` reload the books.
 - **Handle shekar with care.** Its `WordSpacingNormalizer`, `VerbalSpacingNormalizer` and ya normalizer broke correct words ("یکی از", "در گذشته", "به‌یاد"), so they were dropped and a restricted version of our own in `app/analysis/filters.py` replaced them (D43). `tests/analysis/test_clean.py` locks these cases.
 - **MathType symbols** (physics and chemistry formulas) are Private Use characters in the PDF. Their conversion table is `PUA_MAP` in `filters.py` (D41). A meaningful symbol is never dropped; the test `test_no_unknown_mathtype_symbols` fails when it meets a new one.
 - **pdftotext must be Xpdf's** (see Running). `test_the_installed_pdftotext_is_xpdf` and `test_lam_alef_is_not_broken` fail when Poppler's is installed.

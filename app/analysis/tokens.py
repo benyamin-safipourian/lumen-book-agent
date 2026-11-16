@@ -7,7 +7,7 @@ questions go through exactly the same steps.
 Steps per token: drop diacritics, lowercase, ASCII digits, stopwords, strip a
 glued plural/comparative suffix, stem (repeated until stable), split at any
 ZWNJ left, unify alef/hamza/heh. Finally "می"/"نمی" are joined to the next
-token so "می‌کنند", "می کنند" and "میکنند" all give "میکنند".
+token so "می\u200cکنند", "می کنند" and "میکنند" all give "میکنند".
 
 Order matters: shekar's stemmer only strips a suffix when the remaining stem
 is in its vocabulary, and that vocabulary is written with "آ", "ۀ", hamza and
@@ -29,6 +29,10 @@ _DIACRITICS = re.compile(
 
 # "3.5" and the Persian decimal "1/5" stay one token.
 _TOKEN = re.compile(r"\d+(?:[./٫]\d+)+|[\w\u200c]+")
+
+# A number glued to a Persian word is two tokens: "50آمپر" = "50 آمپر", "اتم1" (a footnote) = "اتم 1".
+# Latin stays whole, so chemical formulas keep their digits ("co2", "h2o").
+_NUMBER_WORD_EDGE = re.compile(r"(?<=\d)(?=[^\W\dA-Za-z_])|(?<=[^\W\dA-Za-z_])(?=\d)")
 
 _DIGITS = str.maketrans("۰۱۲۳۴۵۶۷۸۹٠١٢٣٤٥٦٧٨٩", "01234567890123456789")
 
@@ -57,7 +61,7 @@ STOPWORDS_RAW = {
 
 def _make_stemmer() -> Stemmer:
     """shekar's stemmer, but a final "م/ت/ش" is a possessive only after a
-    ZWNJ ("خانه‌اش"). Without it the rule broke 5335 words in the sample books
+    ZWNJ ("خانه\u200cاش"). Without it the rule broke 5335 words in the sample books
     ("حالت" -> "حال", "کاهش" -> "کاه", "انجام" -> "انجا")."""
     stemmer = Stemmer()
     patterns = stemmer._possessive_patterns  # same list object as in _all_patterns
@@ -87,7 +91,7 @@ def _stem_once(token: str) -> str:
 
 
 def _stem(token: str) -> str:
-    """Stem until nothing changes (at most three rounds), so "چربی‌ها" and
+    """Stem until nothing changes (at most three rounds), so "چربی\u200cها" and
     "چربی" reach the same stem."""
     for _ in range(3):
         stem = _stem_once(token)
@@ -122,11 +126,11 @@ def search_tokens(text: str) -> list[str]:
     """Clean-layer text -> search tokens."""
     text = _DIACRITICS.sub("", text)
     parts = []
-    for token in _TOKEN.findall(text):
+    for token in (piece for word in _TOKEN.findall(text) for piece in _NUMBER_WORD_EDGE.split(word)):
         token = token.strip(ZWNJ).lower().translate(_DIGITS)
         if not token or token in STOPWORDS:
             continue
-        # Split at the ZWNJ left after stemming: "زیست‌شناسی" and
+        # Split at the ZWNJ left after stemming: "زیست\u200cشناسی" and
         # "زیست شناسی" both give "زیست" + "شناس".
         for part in _stem(_strip_glued_suffix(token)).split(ZWNJ):
             part = _unify(part)
