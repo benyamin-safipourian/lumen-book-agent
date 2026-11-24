@@ -64,7 +64,7 @@ SAMPLE/        the sample books (PDF)        models/   the tokenizer        data
 **Fresh clone:** the books (`SAMPLE/`) and the tokenizer (`models/e5-small/`) are in git. Install `uv`, copy your `.env` by hand (the secret key is the only thing that is not in git), then:
 
 ```bash
-uv sync --extra layout             # with Docling (about 1.5 GB); its models download on the first book
+uv sync                            # with Docling (about 1 GB); its layout model downloads on the first book
 uv run python scripts/setup.py     # read -> book.md -> chunks -> search database, for every book in SAMPLE/ (a few minutes a book)
 uv run pytest
 ```

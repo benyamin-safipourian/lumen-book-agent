@@ -8,7 +8,8 @@ The tokenizer (models/e5-small/tokenizer.json) and the sample books are in git.
 Only .env (the secret API key) is not: copy it by hand. This script checks the
 tokenizer (downloads it again if it is missing) and runs the whole pipeline:
 app.ingest.pdf (Docling + pdftotext, D61) -> app.ingest.chunker -> app.search.index (the search database).
-It needs `uv sync --extra layout` and Xpdf's pdftotext, takes a few minutes per book and is safe to run again.
+It needs `uv sync` and Xpdf's pdftotext. Docling's result is cached per book (D65): the first run takes a few
+minutes per book, a run after that about half a minute in all. Safe to run again.
 """
 
 import subprocess

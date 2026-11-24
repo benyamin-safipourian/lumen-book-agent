@@ -18,7 +18,7 @@ Writes, for data/books/<id>/:
     structure.json   outline of headings, contents pages, warnings
 
 Needs:
-    * Docling: uv sync --extra layout (about 1.5 GB; a book takes ~1-2 s a page and ~3 GB of RAM)
+    * Docling (installed by uv sync; about 1 s a page and 1.5 GB of RAM, D66; layout cached, D65)
     * pdftotext of **Xpdf** 4 (Git for Windows ships it; on Linux: xpdfreader.com). Poppler's pdftotext,
       the usual Linux package, breaks lam-alef ("مثال\u064b" for "مثلا\u064b") and is refused. PDFTOTEXT=<path> picks one.
 
@@ -222,7 +222,7 @@ def _converter():
         from docling.datamodel.pipeline_options import PdfPipelineOptions
         from docling.document_converter import DocumentConverter, PdfFormatOption
     except ImportError as error:
-        raise RuntimeError("Docling is not installed: uv sync --extra layout") from error
+        raise RuntimeError("Docling is not installed: uv sync") from error
     # No OCR: the text comes from the PDF and a scan is refused before (health check). No table
     # structure: a table is read as one block of text; turning it on found no more tables (D64).
     options = PdfPipelineOptions(**DOCLING_OPTIONS, **DOCLING_RUNTIME)
@@ -253,7 +253,7 @@ def docling_version() -> str:
             return version(name)
         except PackageNotFoundError:
             continue
-    raise RuntimeError("Docling is not installed: uv sync --extra layout")
+    raise RuntimeError("Docling is not installed: uv sync")
 
 
 # --- the cache of the layout (D65) --------------------------------------------------------------
