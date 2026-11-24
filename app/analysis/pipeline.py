@@ -26,7 +26,7 @@ from app.analysis.tokens import search_tokens
 # Raise it on ANY change of app/analysis: layer 1 (the stored text) or layer 2 (the search
 # tokens: stemmer, stopwords...). The search index stores it and app.search.index reloads a book
 # when it differs, so the index never keeps tokens made by older code.
-ANALYSIS_VERSION = 6  # 5: text from Docling + pdftotext (D61); 6: one lexical pipeline, numbers split from words (D62)
+ANALYSIS_VERSION = 7  # 5: Docling + pdftotext (D61); 6: one lexical pipeline (D62); 7: shekar removes diacritics (D63)
 
 # Order matters: digit_tatweel must see the tatweel before anything else, and
 # presentation forms / control characters must be gone before shekar runs.

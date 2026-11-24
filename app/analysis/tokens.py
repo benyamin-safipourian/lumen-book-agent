@@ -17,14 +17,17 @@ ZWNJ. So those are unified only after stemming.
 import re
 
 from shekar import Stemmer
+from shekar.preprocessing import RemoveDiacritics
 from shekar.data import vocab as VOCAB
 
 from app.analysis.filters import ZWNJ
 
-# Arabic diacritics and Quranic marks, keeping the few that are symbols
-# (end of ayah, rub el hizb, sajdah).
-_DIACRITICS = re.compile(
-    "[\u0610-\u061a\u064b-\u065f\u0670\u06d6-\u06dc\u06df-\u06e8\u06ea-\u06ed]"
+# Diacritics: shekar removes the usual ones (fatha, kasra, damma, tanvin, shadda, sukun).
+# The removal here is broader, so the marks shekar leaves go too: Quranic marks, hamza above /
+# below, superscript alef. The few marks that are symbols (end of ayah, rub el hizb, sajdah) stay.
+_remove_diacritics = RemoveDiacritics()
+_MORE_DIACRITICS = re.compile(
+    "[\u0610-\u061a\u0653-\u065f\u0670\u06d6-\u06dc\u06df-\u06e8\u06ea-\u06ed]"
 )
 
 # "3.5" and the Persian decimal "1/5" stay one token.
@@ -124,7 +127,7 @@ _VERB_PREFIXES = {"می", "نمی"}
 
 def search_tokens(text: str) -> list[str]:
     """Clean-layer text -> search tokens."""
-    text = _DIACRITICS.sub("", text)
+    text = _MORE_DIACRITICS.sub("", _remove_diacritics(text))
     parts = []
     for token in (piece for word in _TOKEN.findall(text) for piece in _NUMBER_WORD_EDGE.split(word)):
         token = token.strip(ZWNJ).lower().translate(_DIGITS)

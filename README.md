@@ -118,7 +118,7 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 | Endpoint | What |
 |---|---|
 | `POST /v1/chat` | `{book_id, question, history?, reader?}` -> `{answer_md, citations, case, trace_id}` |
-| `POST /v1/books/{book_id}/ingest` | form field `file` (a PDF) or `url` -> `202 {job_id}`; the work runs in the background, one book at a time |
+| `POST /v1/books/{book_id}/ingest` | form fields `title` (required: the name of the book, entered by the admin) and `file` (a PDF) or `url` -> `202 {job_id}`; the work runs in the background, one book at a time |
 | `GET /v1/ingest-jobs/{job_id}` | `{status: queued/processing/done/failed, pages, error?}` |
 | `DELETE /v1/books/{book_id}` | removes the book from the index and from the disk (`204`) |
 | `GET /health` | `{status, books}` |

@@ -154,7 +154,7 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
             raise HTTPException(status, detail)
         return response
 
-    def process(job_id: str, book_id: str, pdf: Path, url: str | None) -> None:
+    def process(job_id: str, book_id: str, pdf: Path, url: str | None, title: str) -> None:
         """The background job: (download), read the PDF, book.md, chunks, index; the PDF is kept with the book."""
         while (state := jobs.claim(job_id, max_jobs)) == "wait":  # queued until a slot is free
             time.sleep(0.5)
@@ -164,7 +164,7 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
         try:
             if url:
                 fetch_pdf(url, pdf)
-            pages = pipeline(pdf, book_id, engine)
+            pages = pipeline(pdf, book_id, engine, title=title)
             kept = chunker.BOOKS / book_id / "source.pdf"
             kept.parent.mkdir(parents=True, exist_ok=True)
             shutil.move(pdf, kept)
@@ -177,7 +177,14 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
             shutil.rmtree(pdf.parent, ignore_errors=True)
 
     @app.post("/v1/books/{book_id}/ingest", status_code=202, response_model=IngestResponse, dependencies=[Depends(check_key)])
-    def ingest(book_id: BookId, file: UploadFile | None = File(None), url: Annotated[str | None, Form()] = None) -> IngestResponse:
+    def ingest(
+        book_id: BookId,
+        title: Annotated[str, Form(min_length=1, max_length=200, description="The name of the book, as the admin enters it (D64)")],
+        file: UploadFile | None = File(None),
+        url: Annotated[str | None, Form()] = None,
+    ) -> IngestResponse:
+        if not title.strip():
+            raise HTTPException(422, "the title of the book is required")
         if (file is None) == (not url):
             raise HTTPException(422, "send exactly one of file or url")
         if url and urlparse(url).scheme not in ("http", "https"):
@@ -197,7 +204,7 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
         except AlreadyActive as error:
             shutil.rmtree(pdf.parent, ignore_errors=True)
             raise HTTPException(409, f"{book_id} is already being ingested") from error
-        executor.submit(process, job_id, book_id, pdf, url)
+        executor.submit(process, job_id, book_id, pdf, url, title.strip())
         return IngestResponse(job_id=job_id)
 
     @app.get("/v1/ingest-jobs/{job_id}", response_model=JobResponse, response_model_exclude_none=True, dependencies=[Depends(check_key)])

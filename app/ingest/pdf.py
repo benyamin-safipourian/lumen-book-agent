@@ -27,6 +27,7 @@ Usage:
     uv run python -m app.ingest.pdf SAMPLE/*.pdf
 """
 
+import hashlib
 import json
 import os
 import re
@@ -203,6 +204,12 @@ def squash(text: str) -> str:
 # --- Docling -----------------------------------------------------------------------------------
 
 
+# What Docling is asked to do. Part of the cache key: a change here makes every layout.json stale.
+DOCLING_OPTIONS = {"do_ocr": False, "do_table_structure": False}
+# Raise when the content of layout.json changes (what a block keeps).
+LAYOUT_CACHE_VERSION = 1
+
+
 @cache
 def _converter():
     try:
@@ -211,9 +218,9 @@ def _converter():
         from docling.document_converter import DocumentConverter, PdfFormatOption
     except ImportError as error:
         raise RuntimeError("Docling is not installed: uv sync --extra layout") from error
-    options = PdfPipelineOptions()
-    options.do_ocr = False  # the text comes from the PDF; a scan is refused before (health check)
-    options.do_table_structure = False  # a table is read as one block of text
+    # No OCR: the text comes from the PDF and a scan is refused before (health check). No table
+    # structure: a table is read as one block of text; turning it on found no more tables (D64).
+    options = PdfPipelineOptions(**DOCLING_OPTIONS)
     return DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
 
 
@@ -232,6 +239,49 @@ def layout(pdf: Path) -> tuple[list[Block], int]:
             box = prov.bbox.to_top_left_origin(page_height=doc.pages[prov.page_no].size.height)
             blocks.append(Block(prov.page_no, label, (box.l, box.t, box.r, box.b)))
     return blocks, len(doc.pages)
+
+
+# --- the cache of the layout (D65) --------------------------------------------------------------
+
+
+def layout_key(pdf: Path) -> dict:
+    """What the layout of a book depends on: the bytes of the PDF, the Docling version and its options."""
+    digest = hashlib.sha256()
+    with open(pdf, "rb") as f:
+        for part in iter(lambda: f.read(1 << 20), b""):
+            digest.update(part)
+    return {"cache_version": LAYOUT_CACHE_VERSION, "pdf_sha256": digest.hexdigest(),
+            "docling": version("docling"), "options": DOCLING_OPTIONS}
+
+
+def save_layout(path: Path, key: dict, blocks: list[Block], page_count: int) -> None:
+    data = {"key": key, "page_count": page_count,
+            "blocks": [{"page": b.page, "label": b.label, "box": list(b.box)} for b in blocks]}
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(path)  # never a half written file, even when the process dies
+
+
+def load_layout(path: Path, key: dict) -> tuple[list[Block], int] | None:
+    """The cached blocks, or None when there is no cache or it was made for something else."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    if data.get("key") != key:
+        return None
+    return [Block(b["page"], b["label"], tuple(b["box"])) for b in data["blocks"]], data["page_count"]
+
+
+def cached_layout(pdf: Path, path: Path, use_cache: bool = True) -> tuple[list[Block], int]:
+    """`layout(pdf)`, read from `path` when it was made for the same PDF, Docling and options."""
+    key = layout_key(pdf)
+    if use_cache and (found := load_layout(path, key)):
+        return found
+    blocks, page_count = layout(pdf)
+    save_layout(path, key, blocks, page_count)
+    return blocks, page_count
 
 
 def measure_fonts(pdf: Path, blocks: list[Block]) -> float:
@@ -483,32 +533,37 @@ def reader_versions() -> dict:
     return {"docling": version("docling"), "pdftotext": about[0] if about else "?"}
 
 
-def read_book(pdf: Path) -> dict:
-    """Health check, layout, text: the whole book as `build` returns it."""
+def read_book(pdf: Path, layout_cache: Path | None = None, use_cache: bool = True) -> dict:
+    """Health check, layout, text: the whole book as `build` returns it.
+
+    With `layout_cache` (a layout.json path) Docling runs only when the cache is missing or stale."""
     pdf = Path(pdf)
     # A scan has no text layer: refuse it before the slow layout model runs.
     errors, _ = page_problems(run_pdftotext(pdf))
     if errors:
         raise ValueError(f"{pdf.name}: " + "; ".join(errors))
-    blocks, page_count = layout(pdf)
+    blocks, page_count = cached_layout(pdf, layout_cache, use_cache) if layout_cache else layout(pdf)
     read_blocks(pdf, blocks)
     body = measure_fonts(pdf, blocks)
     return build(blocks, page_count, body)
 
 
-def convert(pdf: Path) -> Path:
-    """Read one book and write pages.json, book.md and structure.json. Returns the book folder."""
+def convert(pdf: Path, title: str | None = None, use_cache: bool = True) -> Path:
+    """Read one book and write pages.json, book.md and structure.json. Returns the book folder.
+
+    `title` is the name of the book, entered by the admin (D64); the file name when there is none."""
     pdf = Path(pdf)
-    book = read_book(pdf)
+    out_dir = BOOKS / book_id(pdf)
+    book = read_book(pdf, out_dir / "layout.json", use_cache)
     _, warnings = page_problems([p["text"] for p in book["pages"]])
     headings = outline(book)
     reader = reader_versions()
-    out_dir = BOOKS / book_id(pdf)
     out_dir.mkdir(parents=True, exist_ok=True)
     pages_json = {"analysis_version": ANALYSIS_VERSION, "reader": reader, "warnings": warnings, "pages": book["pages"]}
     (out_dir / "pages.json").write_text(json.dumps(pages_json, ensure_ascii=False, indent=1), encoding="utf-8")
     (out_dir / "book.md").write_text(render(book), encoding="utf-8")
     structure = {
+        "title": (title or "").strip() or pdf.stem,
         "source": pdf.name,
         "reader": reader,
         "warnings": heading_problems(len(book["pages"]), len(headings)),
@@ -523,14 +578,22 @@ def convert(pdf: Path) -> Path:
     return out_dir
 
 
+def titles_beside(pdf: Path) -> dict[str, str]:
+    """{file name without .pdf: book title} from a titles.json in the folder of the PDF, if there is one."""
+    path = pdf.parent / "titles.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
 def main() -> int:
-    if len(sys.argv) < 2:
-        print("usage: python -m app.ingest.pdf <book.pdf> [<book.pdf> ...]")
+    args = [a for a in sys.argv[1:] if a != "--no-cache"]
+    if not args:
+        print("usage: python -m app.ingest.pdf [--no-cache] <book.pdf> [<book.pdf> ...]   (titles: titles.json beside the PDFs)")
         return 1
+    use_cache = "--no-cache" not in sys.argv[1:]  # --no-cache: run Docling even when layout.json is current
     failed = 0
-    for arg in sys.argv[1:]:
+    for arg in args:
         try:
-            convert(Path(arg))
+            convert(Path(arg), titles_beside(Path(arg)).get(Path(arg).stem), use_cache)
         except ValueError as error:  # a scan, for example: the other books go on
             print(error)
             failed += 1

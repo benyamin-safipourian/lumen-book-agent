@@ -212,3 +212,52 @@ def test_heading_rules_found_on_the_physics_book():
     md = render(book)
     assert "++" not in md
     assert "پاسخ:" in md and "نام عنصر" in md  # kept, as text
+
+
+# --- the layout cache (D65) ----------------------------------------------------------------------
+
+
+def _fake_pdf(path, text):
+    import pymupdf
+
+    doc = pymupdf.open()
+    doc.new_page().insert_text((72, 72), text)
+    doc.save(path)
+    return path
+
+
+def test_the_layout_cache_is_used_when_the_pdf_docling_and_options_are_the_same(tmp_path, monkeypatch):
+    book = _fake_pdf(tmp_path / "b.pdf", "one")
+    cache = tmp_path / "layout.json"
+    runs = []
+    monkeypatch.setattr(pdf, "layout", lambda p: runs.append(p) or ([Block(1, "text", (1.0, 2.0, 3.0, 4.0))], 1))
+    first = pdf.cached_layout(book, cache)
+    second = pdf.cached_layout(book, cache)
+    assert len(runs) == 1  # the second time Docling did not run
+    assert first == second == ([Block(1, "text", (1.0, 2.0, 3.0, 4.0))], 1)
+    pdf.cached_layout(book, cache, use_cache=False)
+    assert len(runs) == 2  # --no-cache
+
+
+@pytest.mark.parametrize("change", ["pdf", "docling", "options"])
+def test_a_stale_layout_cache_runs_docling_again(tmp_path, monkeypatch, change):
+    book = _fake_pdf(tmp_path / "b.pdf", "one")
+    cache = tmp_path / "layout.json"
+    runs = []
+    monkeypatch.setattr(pdf, "layout", lambda p: runs.append(p) or ([], 1))
+    pdf.cached_layout(book, cache)
+    if change == "pdf":
+        _fake_pdf(book, "another book under the same name")
+    elif change == "docling":
+        monkeypatch.setattr(pdf, "version", lambda name: "999.0")
+    else:
+        monkeypatch.setattr(pdf, "DOCLING_OPTIONS", {"do_ocr": True, "do_table_structure": False})
+    pdf.cached_layout(book, cache)
+    assert len(runs) == 2
+
+
+def test_a_broken_layout_cache_is_not_trusted(tmp_path):
+    cache = tmp_path / "layout.json"
+    cache.write_text("{not json", encoding="utf-8")
+    assert pdf.load_layout(cache, {"any": "key"}) is None
+    assert pdf.load_layout(tmp_path / "missing.json", {"any": "key"}) is None

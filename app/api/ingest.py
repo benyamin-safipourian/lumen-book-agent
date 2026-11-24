@@ -73,9 +73,9 @@ def fetch_pdf(url: str, dest: Path) -> None:
     raise ValueError("too many redirects")
 
 
-def run_pipeline(pdf: Path, book_id: str, engine: SearchBackend) -> int:
+def run_pipeline(pdf: Path, book_id: str, engine: SearchBackend, title: str) -> int:
     """All the steps for one book. `pdf` must be named <book_id>.pdf (the folder of the book is made from the name)."""
-    pdf_reader.convert(pdf)  # pages.json, book.md, structure.json (D61)
+    pdf_reader.convert(pdf, title)  # pages.json, book.md, structure.json (D61); title from the admin (D64)
     chunker.write_chunks(book_id)
     engine.load_book(chunker.BOOKS / book_id, force=True)
     return len(json.loads((chunker.BOOKS / book_id / "pages.json").read_text(encoding="utf-8"))["pages"])

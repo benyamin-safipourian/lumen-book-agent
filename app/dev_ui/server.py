@@ -30,11 +30,12 @@ WORD_EDGES = ".،؛:؟!()«»\"'[]{}؟?!"
 
 
 def book_info(book_id: str) -> dict:
-    """What the page shows for a book: the first heading (the cover title) and the PDF it came from."""
+    """What the page shows for a book: its title (structure.json; older files: the first heading) and its PDF."""
     try:
         structure = json.loads((BOOKS / book_id / "structure.json").read_text(encoding="utf-8"))
         outline = structure["outline"]
-        return {"id": book_id, "title": outline[0]["text"] if outline else book_id, "source": structure.get("source", book_id)}
+        title = structure.get("title") or (outline[0]["text"] if outline else book_id)
+        return {"id": book_id, "title": title, "source": structure.get("source", book_id)}
     except (OSError, KeyError, ValueError):
         return {"id": book_id, "title": book_id, "source": book_id}
 
