@@ -39,7 +39,7 @@ import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from functools import cache
-from importlib.metadata import version
+from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 
 import pymupdf
@@ -208,6 +208,11 @@ def squash(text: str) -> str:
 DOCLING_OPTIONS = {"do_ocr": False, "do_table_structure": False}
 # Raise when the content of layout.json changes (what a block keeps).
 LAYOUT_CACHE_VERSION = 1
+# How Docling runs, not what it finds, so not part of the cache key (D66). Docling's defaults (a queue of 100
+# rendered pages, 4 pages a batch) suit a GPU; on a CPU they only hold page images in RAM. Measured on the
+# physics book (119 pages): peak 3154 MB -> 1506 MB, 101 s -> 99 s, the same 2630 blocks.
+# Converting a book in page ranges used less RAM but changed the blocks: not done.
+DOCLING_RUNTIME = {"queue_max_size": 4, "layout_batch_size": 1}
 
 
 @cache
@@ -220,7 +225,7 @@ def _converter():
         raise RuntimeError("Docling is not installed: uv sync --extra layout") from error
     # No OCR: the text comes from the PDF and a scan is refused before (health check). No table
     # structure: a table is read as one block of text; turning it on found no more tables (D64).
-    options = PdfPipelineOptions(**DOCLING_OPTIONS)
+    options = PdfPipelineOptions(**DOCLING_OPTIONS, **DOCLING_RUNTIME)
     return DocumentConverter(format_options={InputFormat.PDF: PdfFormatOption(pipeline_options=options)})
 
 
@@ -241,6 +246,16 @@ def layout(pdf: Path) -> tuple[list[Block], int]:
     return blocks, len(doc.pages)
 
 
+def docling_version() -> str:
+    """The installed Docling: the slim package we depend on (D67), or the full one."""
+    for name in ("docling-slim", "docling"):
+        try:
+            return version(name)
+        except PackageNotFoundError:
+            continue
+    raise RuntimeError("Docling is not installed: uv sync --extra layout")
+
+
 # --- the cache of the layout (D65) --------------------------------------------------------------
 
 
@@ -251,7 +266,7 @@ def layout_key(pdf: Path) -> dict:
         for part in iter(lambda: f.read(1 << 20), b""):
             digest.update(part)
     return {"cache_version": LAYOUT_CACHE_VERSION, "pdf_sha256": digest.hexdigest(),
-            "docling": version("docling"), "options": DOCLING_OPTIONS}
+            "docling": docling_version(), "options": DOCLING_OPTIONS}
 
 
 def save_layout(path: Path, key: dict, blocks: list[Block], page_count: int) -> None:
@@ -530,7 +545,7 @@ def outline(book: dict) -> list[dict]:
 def reader_versions() -> dict:
     first_line = subprocess.run([pdftotext(), "-v"], capture_output=True)
     about = (first_line.stdout + first_line.stderr).decode("utf-8", "replace").strip().splitlines()
-    return {"docling": version("docling"), "pdftotext": about[0] if about else "?"}
+    return {"docling": docling_version(), "pdftotext": about[0] if about else "?"}
 
 
 def read_book(pdf: Path, layout_cache: Path | None = None, use_cache: bool = True) -> dict:

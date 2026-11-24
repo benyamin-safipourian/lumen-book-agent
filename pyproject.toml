@@ -14,10 +14,11 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# Reading a book PDF (D61): Docling finds the blocks, headings and their levels. Heavy (about 1.5 GB,
-# 3 GB of RAM per book), so it is only needed on the machine that ingests books: uv sync --extra layout
+# Reading a book PDF (D61): Docling finds the blocks of each page. Only the parts we use (D67): the core,
+# the PDF backend and the local layout model (PyTorch); no OCR, no table model, no Word/Excel/HTML/audio.
+# Only needed on the machine that ingests books (about 1.5 GB of RAM per book, D66): uv sync --extra layout
 layout = [
-    "docling>=2.150.0",
+    "docling-slim[convert-core,format-pdf,models-local]>=2.150.0",
 ]
 
 [dependency-groups]

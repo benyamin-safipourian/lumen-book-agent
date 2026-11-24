@@ -113,7 +113,7 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 
 ## The API
 
-`INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100 --workers 2` (Swagger at `/docs`). Any number of worker processes works: a question is a thread waiting for the LLM, and the ingest jobs are shared through SQLite. Memory: an idle worker is about 130 MB; ingesting a book loads Docling and peaks at about 3.2 GB (a 119-page book, D61), so ingest runs on a machine with enough RAM, not on the small shared server. Budget = workers x 130 MB + `MAX_INGEST_JOBS` x 3.2 GB. An upload needs the `layout` extra and Xpdf `pdftotext` on that machine; without them the job fails with a message saying what to install. Every endpoint but `/health` needs the header `X-Internal-Key`; without `INTERNAL_KEY` set, everybody is refused.
+`INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100 --workers 2` (Swagger at `/docs`). Any number of worker processes works: a question is a thread waiting for the LLM, and the ingest jobs are shared through SQLite. Memory: an idle worker is about 130 MB; ingesting a book loads Docling and peaks at about 1.5 GB (a 119-page book, D66). Budget = workers x 130 MB + `MAX_INGEST_JOBS` x 1.5 GB; an 8 GB server is enough. An upload needs the `layout` extra and Xpdf `pdftotext` on that machine; without them the job fails with a message saying what to install. Every endpoint but `/health` needs the header `X-Internal-Key`; without `INTERNAL_KEY` set, everybody is refused.
 
 | Endpoint | What |
 |---|---|
