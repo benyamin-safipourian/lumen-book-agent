@@ -261,3 +261,28 @@ def test_a_broken_layout_cache_is_not_trusted(tmp_path):
     cache.write_text("{not json", encoding="utf-8")
     assert pdf.load_layout(cache, {"any": "key"}) is None
     assert pdf.load_layout(tmp_path / "missing.json", {"any": "key"}) is None
+
+
+def test_front_matter_and_references_are_left_out_of_book_md_but_not_the_glossary():
+    blocks = [
+        block(1, "text", "\u0648\u0632\u0627\u0631\u062a\u0020\u0622\u0645\u0648\u0632\u0634\u0020\u0648\u0020\u067e\u0631\u0648\u0631\u0634"),
+        block(2, "section_header", "\u0645\u0642\u062f\u0645\u0647", size=16),
+        block(2, "text", "\u0633\u062e\u0646\u06cc\u0020\u0628\u0627\u0020\u062f\u0628\u06cc\u0631\u0627\u0646\u002e"),
+        block(3, "section_header", "\u0641\u0635\u0644\u0020\u06f1\u0020\u062d\u0648\u0627\u0633", size=28),
+        block(3, "text", "\u0645\u062a\u0646\u0020\u062f\u0631\u0633\u002e"),
+        block(3, "section_header", "\u0645\u0646\u0627\u0628\u0639\u0020\u0627\u0646\u0631\u0698\u06cc", size=20),  # a lesson, not the references
+        block(3, "text", "\u062e\u0648\u0631\u0634\u06cc\u062f\u0020\u0648\u0020\u0628\u0627\u062f\u002e"),
+        block(4, "section_header", "\u0648\u0627\u0698\u0647\u0020\u0646\u0627\u0645\u0647", size=20),
+        block(4, "text", "\u0633\u06cc\u0646\u0627\u067e\u0633\u003a\u0020\u0647\u0645\u0627\u06cc\u0647"),
+        block(5, "section_header", "\u0641\u0647\u0631\u0633\u062a\u0020\u0645\u0646\u0627\u0628\u0639", size=20),
+        block(5, "text", "Raven P., Biology."),
+    ]
+    book = build(blocks, 5, BODY)
+    md = render(book)
+    for kept in ("\u0641\u0635\u0644\u0020\u06f1\u0020\u062d\u0648\u0627\u0633", "\u062e\u0648\u0631\u0634\u06cc\u062f\u0020\u0648\u0020\u0628\u0627\u062f\u002e", "\u0633\u06cc\u0646\u0627\u067e\u0633\u003a\u0020\u0647\u0645\u0627\u06cc\u0647"):
+        assert kept in md
+    for gone in ("\u0648\u0632\u0627\u0631\u062a\u0020\u0622\u0645\u0648\u0632\u0634", "\u0633\u062e\u0646\u06cc\u0020\u0628\u0627\u0020\u062f\u0628\u06cc\u0631\u0627\u0646", "Raven"):
+        assert gone not in md
+    assert "<!-- page 1" not in md and "<!-- page 5" not in md
+    assert pdf.left_out(book) == {"front": [1, 2], "references": [5]}
+    assert "Raven" in book["pages"][4]["text"]  # pages.json keeps all the text

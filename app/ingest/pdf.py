@@ -97,6 +97,10 @@ CHAPTER_RATIO = 1.65  # ... a chapter, when the book has no title size that repe
 CHAPTER_SHARE = 0.95  # chapters are this share of the largest title size that comes up 3 times or more
 MIN_RATIO = 0.95  # a "heading" smaller than this share of the body is a label of a chart, not a heading
 MAX_HEADING_WORDS = 12
+# Sections that are not lessons and stay out of book.md, so out of the search (D69): a heading like these
+# starts one, the next heading of the same or a higher level ends it. Written without spaces and marks.
+# The glossary (\u0648\u0627\u0698\u0647\u200c\u0646\u0627\u0645\u0647) and appendices stay: students ask about them.
+LEFT_OUT_TITLE = re.compile("(?:\u0641\u0647\u0631\u0633\u062a)?\u0645\u0646\u0627\u0628\u0639(?:\u0641\u0627\u0631\u0633\u06cc|\u0627\u0646\u06af\u0644\u06cc\u0633\u06cc|\u0648?(?:\u0645\u0622\u062e\u0630|\u0645\u0627\u062e\u0630))?$|\u06a9\u062a\u0627\u0628\u0646\u0627\u0645\u0647$|(?:\u0645\u0622\u062e\u0630|\u0645\u0627\u062e\u0630)$")  # whole titles only: not "\u0645\u0646\u0627\u0628\u0639\u0020\u0627\u0646\u0631\u0698\u06cc"
 # A block needs at least this many letters or digits to go into book.md: Docling also gives the
 # signs of a figure ("++", "–") and loose marks as text blocks.
 MIN_CONTENT = 2
@@ -446,6 +450,7 @@ def build(blocks: list[Block], page_count: int, body: float = 0.0) -> dict:
         _merge_labels(page_items)
     _set_levels(items, body)
     _rank_levels(items)
+    _mark_left_out(items)
     return {
         "pages": [{"page": n, "text": "\n\n".join(pages[n])} for n in pages],
         "items": items,
@@ -517,14 +522,46 @@ def _rank_levels(items: dict[int, list[dict]]) -> None:
                 i["level"] = rank[i["level"]]
 
 
+def _mark_left_out(items: dict[int, list[dict]]) -> None:
+    """Mark what is not a lesson (D69): everything before the first chapter (cover, imprint, the list of
+    authors, the preface) and the reference sections. The first chapter is the first heading of the top
+    level; a book without one keeps all its front pages."""
+    ordered = [i for n in sorted(items) for i in items[n]]
+    if any(i.get("level") == 1 for i in ordered):
+        for i in ordered:
+            if i.get("level") == 1:
+                break
+            i["left_out"] = "front"
+    inside: int | None = None  # level of the reference heading we are in
+    for i in ordered:
+        if "level" in i and "left_out" not in i:
+            if inside is not None and i["level"] <= inside:
+                inside = None
+            if inside is None and LEFT_OUT_TITLE.match(squash(i["text"]).rstrip(":")):
+                inside = i["level"]
+        if inside is not None:
+            i["left_out"] = "references"
+
+
+def left_out(book: dict) -> dict[str, list[int]]:
+    """The pages of what book.md leaves out, by reason (for structure.json)."""
+    found: dict[str, set[int]] = {}
+    for n, page_items in book["items"].items():
+        for i in page_items:
+            if "left_out" in i:
+                found.setdefault(i["left_out"], set()).add(n)
+    return {why: sorted(pages) for why, pages in found.items()}
+
+
 def render(book: dict) -> str:
     out = []
     for page in book["pages"]:
         n = page["page"]
-        if n in book["toc_pages"]:
+        kept = [i for i in book["items"][n] if "left_out" not in i]
+        if n in book["toc_pages"] or not kept:
             continue
         out.append(page_marker(n, book["printed"].get(n)))
-        for i in book["items"][n]:
+        for i in kept:
             out.append(heading_line(i["level"], i["text"]) if "level" in i else i["text"])
     return "\n\n".join(out) + "\n"
 
@@ -535,7 +572,7 @@ def outline(book: dict) -> list[dict]:
         for n, page_items in book["items"].items()
         if n not in book["toc_pages"]
         for i in page_items
-        if "level" in i
+        if "level" in i and "left_out" not in i
     ]
 
 
@@ -583,6 +620,7 @@ def convert(pdf: Path, title: str | None = None, use_cache: bool = True) -> Path
         "reader": reader,
         "warnings": heading_problems(len(book["pages"]), len(headings)),
         "toc_pages": book["toc_pages"],
+        "left_out": left_out(book),  # not lessons, not in book.md (D69)
         "outline": headings,
     }
     (out_dir / "structure.json").write_text(json.dumps(structure, ensure_ascii=False, indent=1), encoding="utf-8")

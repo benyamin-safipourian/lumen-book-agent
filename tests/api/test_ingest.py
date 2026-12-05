@@ -50,7 +50,7 @@ def client_for(env, pipeline=None, llm=None):
 
 
 def wait(client, job_id, until=("done", "failed")):
-    deadline = time.time() + 60
+    deadline = time.time() + 180  # loading Docling on a busy machine can take more than a minute
     while time.time() < deadline:
         data = client.get(f"/v1/ingest-jobs/{job_id}", headers=KEY).json()
         if data["status"] in until:
