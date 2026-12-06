@@ -1,15 +1,15 @@
 """The API of the agent (D26, section 5.4): chat, ingest of a book, deleting a book, health.
 
     POST   /v1/chat                       question and answer
-    POST   /v1/books/{book_id}/ingest     a PDF file or the URL of one -> {job_id}; the work runs in the background
+    POST   /v1/books/{book_id}/ingest     a PDF file or the URL of one -> {job_id}; queued, app.worker does it (D70)
     GET    /v1/ingest-jobs/{job_id}       {status: queued|processing|done|failed, pages, error?}
     DELETE /v1/books/{book_id}            removes the book from the index and from the disk
     GET    /health
 
 All but /health need the header X-Internal-Key (the backend of the platform calls us, D18).
 Run:  INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100 [--workers N]
-Many worker processes are fine: chat is threads waiting for the LLM, and the ingest jobs are shared through SQLite
-(one job per book, at most MAX_INGEST_JOBS books processed at the same time in all the processes).
+Many worker processes are fine: chat is threads waiting for the LLM. The books are read by a separate program,
+`python -m app.worker` (D70), which takes the jobs from the queue in SQLite (data/jobs.db).
 Swagger: /docs. The agent keeps no session: the backend sends `history` (D5).
 Not here yet: the cases prerequisite/off_topic/clarify (phase 5, the graph).
 """
@@ -21,8 +21,6 @@ import os
 import shutil
 import time
 import uuid
-from concurrent.futures import ThreadPoolExecutor
-from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 from urllib.parse import urlparse
@@ -34,7 +32,7 @@ from pydantic import BaseModel, Field, StringConstraints
 from app.agent.agent import NOT_FOUND, Answer, answer
 from app.agent.config import read_env_file
 from app.agent.llm import LLM, clean_error, openai_llm
-from app.api.ingest import CHUNK, MAX_INGEST_JOBS, UPLOADS, fetch_pdf, run_pipeline, write_pdf
+from app.api.ingest import CHUNK, UPLOADS, write_pdf
 from app.api.jobs import AlreadyActive, JobStore
 from app.ingest import chunker
 from app.ingest.book_format import BOOK_ID_PATTERN
@@ -102,21 +100,13 @@ def to_response(result: Answer, trace_id: str) -> ChatResponse:
 
 
 def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, internal_key: str | None = None,
-               pipeline=run_pipeline, jobs: JobStore | None = None, max_jobs: int = MAX_INGEST_JOBS) -> FastAPI:
+               jobs: JobStore | None = None) -> FastAPI:
     if not log.handlers and not logging.getLogger().handlers:
         logging.basicConfig(level=logging.INFO, format="%(message)s")  # one JSON object per line
     engine = engine or open_search()
     expected = internal_key if internal_key is not None else os.environ.get("INTERNAL_KEY") or read_env_file().get("INTERNAL_KEY")
     jobs = jobs or JobStore(Path(os.environ.get("JOBS_DB", "data/jobs.db")))
-    jobs.reap()  # a job of a process that died is failed
-    executor = ThreadPoolExecutor(max_workers=max_jobs)  # the limit for all the processes is in jobs.claim
-
-    @asynccontextmanager
-    async def lifespan(_):
-        yield
-        executor.shutdown(wait=False, cancel_futures=True)
-
-    app = FastAPI(title="lumen-book-agent", version="0.1.0", lifespan=lifespan)
+    app = FastAPI(title="lumen-book-agent", version="0.1.0")
 
     def check_key(x_internal_key: Annotated[str | None, Header()] = None) -> None:
         if not expected:  # fail closed: without a key set nobody gets in
@@ -126,7 +116,8 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
 
     @app.get("/health")
     def health() -> dict:
-        return {"status": "ok", "books": len(engine.books()) if _indexed(engine) else 0}
+        # queued_jobs that only grow mean no `python -m app.worker` is running
+        return {"status": "ok", "books": len(engine.books()) if _indexed(engine) else 0, "queued_jobs": jobs.waiting()}
 
     @app.post("/v1/chat", response_model=ChatResponse, dependencies=[Depends(check_key)])
     def chat(req: ChatRequest) -> ChatResponse:
@@ -154,28 +145,6 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
             raise HTTPException(status, detail)
         return response
 
-    def process(job_id: str, book_id: str, pdf: Path, url: str | None, title: str) -> None:
-        """The background job: (download), read the PDF, book.md, chunks, index; the PDF is kept with the book."""
-        while (state := jobs.claim(job_id, max_jobs)) == "wait":  # queued until a slot is free
-            time.sleep(0.5)
-        if state == "gone":  # failed in the meantime (its process was thought dead)
-            shutil.rmtree(pdf.parent, ignore_errors=True)
-            return
-        try:
-            if url:
-                fetch_pdf(url, pdf)
-            pages = pipeline(pdf, book_id, engine, title=title)
-            kept = chunker.BOOKS / book_id / "source.pdf"
-            kept.parent.mkdir(parents=True, exist_ok=True)
-            shutil.move(pdf, kept)
-            jobs.update(job_id, "done", pages=pages)
-        except Exception as error:
-            text = str(error) if isinstance(error, ValueError) else f"{type(error).__name__}: {error}"
-            jobs.update(job_id, "failed", error=text.replace(url or "\0", "<url>")[:300])
-            log.warning(json.dumps({"job_id": job_id, "book_id": book_id, "status": "failed", "error": type(error).__name__}))
-        finally:
-            shutil.rmtree(pdf.parent, ignore_errors=True)
-
     @app.post("/v1/books/{book_id}/ingest", status_code=202, response_model=IngestResponse, dependencies=[Depends(check_key)])
     def ingest(
         book_id: BookId,
@@ -199,12 +168,11 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
             except ValueError as error:
                 shutil.rmtree(pdf.parent, ignore_errors=True)
                 raise HTTPException(413 if "bigger" in str(error) else 415, str(error)) from error
-        try:
-            jobs.create(book_id, job_id)  # refused when the book has a job: the check and the insert are one step
+        try:  # refused when the book has a job: the check and the insert are one step
+            jobs.create(book_id, job_id, pdf=str(pdf), url=url, title=title.strip())
         except AlreadyActive as error:
             shutil.rmtree(pdf.parent, ignore_errors=True)
             raise HTTPException(409, f"{book_id} is already being ingested") from error
-        executor.submit(process, job_id, book_id, pdf, url, title.strip())
         return IngestResponse(job_id=job_id)
 
     @app.get("/v1/ingest-jobs/{job_id}", response_model=JobResponse, response_model_exclude_none=True, dependencies=[Depends(check_key)])

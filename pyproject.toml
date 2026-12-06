@@ -25,3 +25,5 @@ dev = [
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+# Day to day: uv run pytest -m "not slow" (about 40 s). Before a commit: uv run pytest (all).
+markers = ["slow: runs Docling on a real PDF (20 s or more each)"]

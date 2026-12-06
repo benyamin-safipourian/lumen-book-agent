@@ -2,6 +2,7 @@
 
 import json
 import os
+import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -13,11 +14,12 @@ from fastapi.testclient import TestClient
 
 import app.api.ingest as ingest_module
 from app.agent.llm import Reply
-from app.api.ingest import fetch_pdf, is_public, write_pdf
+from app.api.ingest import fetch_pdf, is_public, run_pipeline, write_pdf
 from app.api.jobs import JobStore
 from app.api.main import create_app
 from app.search import BookNotLoaded
 from app.search.sqlite_bm25 import SqliteBM25
+from app.worker import work
 from tests.agent.test_agent import scripted, search_call
 
 KEY = {"X-Internal-Key": "secret-key"}
@@ -43,10 +45,35 @@ def env(tmp_path, monkeypatch):
     return tmp_path, engine, jobs
 
 
-def client_for(env, pipeline=None, llm=None):
+_workers: list[tuple[threading.Event, threading.Thread]] = []
+
+
+@pytest.fixture(autouse=True)
+def _stop_workers():
+    """A test that started workers stops them, after their job: a job writes into data/."""
+    yield
+    for stop, _ in _workers:
+        stop.set()
+    for _, thread in _workers:
+        thread.join(200)
+    _workers.clear()
+
+
+def start_worker(env, pipeline=None, max_jobs=1):
+    """What `python -m app.worker` does, in a thread of the test."""
     _, engine, jobs = env
-    kwargs = {"pipeline": pipeline} if pipeline else {}
-    return TestClient(create_app(engine, lambda: llm, internal_key="secret-key", jobs=jobs, **kwargs))
+    stop = threading.Event()
+    kwargs = {"pipeline": pipeline or run_pipeline, "max_jobs": max_jobs, "stop": stop, "poll": 0.05}
+    thread = threading.Thread(target=work, args=(jobs, engine), kwargs=kwargs, daemon=True)
+    thread.start()
+    _workers.append((stop, thread))
+
+
+def client_for(env, pipeline=None, llm=None, workers=1, max_jobs=1):
+    _, engine, jobs = env
+    for _ in range(workers):
+        start_worker(env, pipeline, max_jobs)
+    return TestClient(create_app(engine, lambda: llm, internal_key="secret-key", jobs=jobs))
 
 
 def wait(client, job_id, until=("done", "failed")):
@@ -102,13 +129,14 @@ def test_the_pdf_is_named_after_the_book_and_kept_with_it(env):
 # --- the whole way with the real pipeline ---------------------------------------------
 
 
+@pytest.mark.slow
 def test_ingest_search_chat_and_delete_a_real_book(env):
     tmp, engine, _ = env
     client = client_for(env, llm=scripted(search_call("quasar"), Reply("The spectrum shows redshift [1].")))
     status = wait(client, upload(client, "my-book", make_pdf(5)).json()["job_id"])
     assert status["status"] == "done" and status["pages"] == 5
     assert engine.books() == ["my-book"] and engine.search("my-book", "quasar redshift")
-    assert client.get("/health").json() == {"status": "ok", "books": 1}
+    assert client.get("/health").json() == {"status": "ok", "books": 1, "queued_jobs": 0}
     chat = client.post("/v1/chat", headers=KEY, json={"book_id": "my-book", "question": "What does the spectrum show?"})
     assert chat.status_code == 200 and chat.json()["case"] == "in_book"
 
@@ -127,6 +155,7 @@ def test_a_scan_fails_with_ocr_and_leaves_nothing_behind(env):
     assert not (tmp / "data" / "books" / "scan").exists() and client.get("/health").json()["books"] == 0
 
 
+@pytest.mark.slow
 def test_ingesting_again_replaces_the_book(env):
     _, engine, _ = env
     client = client_for(env)
@@ -178,17 +207,14 @@ def test_unknown_job_and_bad_job_id(env):
     assert client.get("/v1/ingest-jobs/not-a-job-id", headers=KEY).status_code == 422
 
 
-def test_a_job_whose_process_died_is_failed_at_start_but_another_process_job_is_left_alone(env):
-    from tests.api.test_jobs import dead_pid
-
-    _, engine, jobs = env
-    gone = jobs.create("old", owner=dead_pid())  # the service that ran it stopped
-    # The parent of this test process is alive on every system (pid 1 is not, on Windows): another worker, say.
-    other = jobs.create("running-elsewhere", owner=os.getppid())
-    jobs.update(other, "processing")
-    client = client_for(env)  # starting a worker must not fail the jobs of the others
-    assert client.get(f"/v1/ingest-jobs/{gone}", headers=KEY).json()["status"] == "failed"
-    assert client.get(f"/v1/ingest-jobs/{other}", headers=KEY).json()["status"] == "processing"
+def test_a_queued_book_waits_for_a_worker_and_survives_a_restart_of_the_api(env):
+    calls = []
+    without_worker = client_for(env, pipeline=lambda *a, **k: calls.append(1) or 7, workers=0)
+    job = upload(without_worker, "waits").json()["job_id"]
+    assert without_worker.get("/health").json()["queued_jobs"] == 1
+    restarted = client_for(env, pipeline=lambda *a, **k: calls.append(1) or 7)  # a new API, and now a worker
+    assert wait(restarted, job) == {"status": "done", "pages": 7}
+    assert calls == [1] and restarted.get("/health").json()["queued_jobs"] == 0
 
 
 def test_two_requests_for_one_book_at_once_give_one_job_and_one_409(env):
@@ -216,8 +242,7 @@ def test_the_number_of_books_processed_at_once_is_the_setting(env):
     _, engine, jobs = env
 
     def run(max_jobs, books):
-        client = TestClient(create_app(engine, lambda: None, internal_key="secret-key", jobs=jobs,
-                                       pipeline=lambda *a, **k: release.wait(10) and 1, max_jobs=max_jobs))
+        client = client_for(env, pipeline=lambda *a, **k: release.wait(10) and 1, workers=2, max_jobs=max_jobs)
         ids = [upload(client, name).json()["job_id"] for name in books]
         time.sleep(0.3)
         states = [client.get(f"/v1/ingest-jobs/{i}", headers=KEY).json()["status"] for i in ids]
@@ -273,6 +298,7 @@ def web():
     server.server_close()
 
 
+@pytest.mark.slow
 def test_a_book_can_be_fetched_from_a_url(env, web, monkeypatch):
     monkeypatch.setattr(ingest_module, "is_public", lambda host: True)  # the test server is on this machine
     client = client_for(env)
@@ -299,7 +325,15 @@ def test_a_url_to_this_machine_or_the_inside_network_is_refused_without_connecti
 
 @pytest.mark.parametrize("host, public", [("127.0.0.1", False), ("10.1.2.3", False), ("192.168.1.1", False), ("169.254.169.254", False),
                                            ("::1", False), ("0.0.0.0", False), ("8.8.8.8", True), ("no-such-host.invalid", False)])
-def test_is_public(host, public):
+def test_is_public(host, public, monkeypatch):
+    real = socket.getaddrinfo
+
+    def resolve(name, *args, **kwargs):  # an unknown name fails at once, without asking a slow DNS server
+        if name.endswith(".invalid"):
+            raise socket.gaierror("no such host")
+        return real(name, *args, **kwargs)
+
+    monkeypatch.setattr(socket, "getaddrinfo", resolve)
     assert is_public(host) is public
 
 

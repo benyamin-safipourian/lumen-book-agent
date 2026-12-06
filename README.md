@@ -15,7 +15,8 @@ A student asks a question about one specific book. The agent answers only from t
 | Chunker (`app/ingest/chunker.py`) | done, tested. Open: parent-child retrieval and LLM context sentence | D47 to D51 |
 | Search (BM25 in SQLite, `app/search/`) | done, tested. Swappable engine; Qdrant comes in phase 3 | D53 |
 | Agent v0 (`app/agent/`): one search tool, up to 3 searches, answer with pages | done, tested with a fake LLM and tried on the real one. Slow: 25-45 s per LLM call from this machine | D56 |
-| API (`app/api/`): chat, ingest (file or URL, background job), job status, delete, health; key `X-Internal-Key` | done, tested on a real book | D58, D59 |
+| API (`app/api/`): chat, ingest (file or URL, queued), job status, delete, health; key `X-Internal-Key` | done, tested on a real book | D58, D59 |
+| Ingest worker (`app/worker.py`): takes the queued books from `data/jobs.db` and reads them | done, tested | D70 |
 | **LangGraph graph, Docker, server** | **next step** | sections 3, 5.5 |
 
 The phases and the acceptance gate of each phase are in section 7 of the design document.
@@ -84,8 +85,9 @@ uv run python -m app.search.index                           # load the chunks in
 uv run python scripts/search.py C111216 "سازش گیرنده‌ها چه فایده‌ای دارد؟"   # try a question
 uv run python scripts/ask.py C111216 "سازش گیرنده‌ها چه فایده‌ای دارد؟"   # ask the agent (uses the LLM of .env)
 INTERNAL_KEY=choose-a-key uv run uvicorn app.api.main:create_app --factory --port 8100   # the API; Swagger at /docs
+uv run python -m app.worker                          # the ingest worker, next to the API (D70)
 uv run python -m app.dev_ui                          # a web page to try the search: http://127.0.0.1:8000
-uv run pytest                                        # all tests (about 30 seconds)
+uv run pytest -m "not slow"                          # quick tests (about 40 seconds); uv run pytest = all, before a commit
 ```
 
 Review scripts (output goes to `data/review/`):
@@ -113,17 +115,17 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 
 ## The API
 
-`INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100 --workers 2` (Swagger at `/docs`). Any number of worker processes works: a question is a thread waiting for the LLM, and the ingest jobs are shared through SQLite. Memory: an idle worker is about 130 MB; ingesting a book loads Docling and peaks at about 1.5 GB (a 119-page book, D66). Budget = workers x 130 MB + `MAX_INGEST_JOBS` x 1.5 GB; an 8 GB server is enough. An upload needs the `layout` extra and Xpdf `pdftotext` on that machine; without them the job fails with a message saying what to install. Every endpoint but `/health` needs the header `X-Internal-Key`; without `INTERNAL_KEY` set, everybody is refused.
+`INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100 --workers 2` (Swagger at `/docs`), and next to it, on the same machine (they share `data/`), **the ingest worker: `uv run python -m app.worker`** (D70). The API only saves an uploaded PDF and queues a job in `data/jobs.db`; the worker takes it and reads the book. So a restart of the API loses nothing, and a worker that dies gives its job back to the queue once. Without a worker the jobs stay `queued`: `/health` shows `queued_jobs`. Any number of API processes works (a question is a thread waiting for the LLM). Memory: an API process is about 130 MB; a worker reading a book peaks at about 1.5 GB (D66). Budget = API processes x 130 MB + `MAX_INGEST_JOBS` x 1.5 GB; an 8 GB server is enough. The worker needs Xpdf `pdftotext`; without it the job fails with a message saying what to install. Every endpoint but `/health` needs the header `X-Internal-Key`; without `INTERNAL_KEY` set, everybody is refused.
 
 | Endpoint | What |
 |---|---|
 | `POST /v1/chat` | `{book_id, question, history?, reader?}` -> `{answer_md, citations, case, trace_id}` |
-| `POST /v1/books/{book_id}/ingest` | form fields `title` (required: the name of the book, entered by the admin) and `file` (a PDF) or `url` -> `202 {job_id}`; the work runs in the background, one book at a time |
+| `POST /v1/books/{book_id}/ingest` | form fields `title` (required: the name of the book, entered by the admin) and `file` (a PDF) or `url` -> `202 {job_id}`; the job is queued and the worker reads the book, one book at a time |
 | `GET /v1/ingest-jobs/{job_id}` | `{status: queued/processing/done/failed, pages, error?}` |
 | `DELETE /v1/books/{book_id}` | removes the book from the index and from the disk (`204`) |
 | `GET /health` | `{status, books}` |
 
-Settings (optional): `MAX_INGEST_JOBS` (books processed at the same time, in all the processes together; default 1), `JOBS_DB` (default `data/jobs.db`), `MAX_PDF_MB` (default 200), `LUMEN_DB`. A URL must be http(s) and point to a public address (no localhost, no inside network). A book id is letters, digits, `_` and `-`, never starting with `-`.
+Settings (optional): `MAX_INGEST_JOBS` (books processed at the same time, in all the workers together; default 1), `JOBS_DB` (default `data/jobs.db`), `MAX_PDF_MB` (default 200), `LUMEN_DB`. A URL must be http(s) and point to a public address (no localhost, no inside network). A book id is letters, digits, `_` and `-`, never starting with `-`.
 
 ## A new book
 

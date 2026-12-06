@@ -1,29 +1,34 @@
-"""The state of the ingest jobs in SQLite (D17: the work runs in the background, its state can be asked).
+"""The queue of the ingest jobs in SQLite (D17, D70): the API adds a job, a worker (app.worker) does it.
 
-Many worker processes share this file, so every rule that must hold for all of them is in SQLite:
+Every rule that must hold for all the processes (API workers and ingest workers) is in SQLite:
 * a book has at most one queued/processing job (a unique index; the second one is refused),
-* at most `max_running` jobs process at the same time, in all the processes (`claim`),
-* a job whose process died is failed (`reap`), by whoever looks next.
+* at most `max_running` jobs process at the same time, in all the workers (`claim_next`),
+* a job whose worker stopped beating goes back to the queue once, then fails (`reap`), done by whoever looks next.
+A queued job has no owner: it waits for a worker, even across restarts of the API.
 """
 
-import os
-import sys
 import sqlite3
 import uuid
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from app.dbutil import enable_wal
 
-SCHEMA_VERSION = 2  # 2 = with the owner column; PRAGMA user_version tells which one a file has
+SCHEMA_VERSION = 3  # 2 = with the owner column; 3 = the job's own data (pdf, url, title) and its tries
 STATEMENTS = (
     """CREATE TABLE IF NOT EXISTS jobs (
     job_id TEXT PRIMARY KEY, book_id TEXT NOT NULL, status TEXT NOT NULL, pages INTEGER, error TEXT,
-    owner INTEGER, created_at TEXT, updated_at TEXT)""",
+    owner INTEGER, created_at TEXT, updated_at TEXT, pdf TEXT, url TEXT, title TEXT, tries INTEGER DEFAULT 0)""",
     "CREATE UNIQUE INDEX IF NOT EXISTS one_active_job_per_book ON jobs(book_id) WHERE status IN ('queued', 'processing')",
 )
-DEAD = "the process that was running it stopped before it finished"
+DEAD = "the worker that was running it stopped twice before it finished"
+MAX_TRIES = 2  # a worker that dies (a restart, a crash) gives its job back once
+# A worker writes a heartbeat into its job every HEARTBEAT_SECONDS (app.worker). A job without one for
+# STALE_SECONDS is the job of a dead worker. Not a pid: the API and the worker run in different
+# containers, where a pid of the other one means nothing.
+HEARTBEAT_SECONDS = 30
+STALE_SECONDS = 420  # 7 minutes (owner's choice)
 
 
 class AlreadyActive(Exception):
@@ -32,40 +37,6 @@ class AlreadyActive(Exception):
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
-
-
-def _alive(pid: int) -> bool:
-    """shortcut: a pid that another process reused after the owner died looks alive; the job then waits until that one ends."""
-    if sys.platform == "win32":
-        return _alive_windows(pid)
-    try:
-        os.kill(pid, 0)
-    except ProcessLookupError:
-        return False
-    except PermissionError:
-        return True
-    return True
-
-
-def _alive_windows(pid: int) -> bool:
-    """os.kill(pid, 0) does not test a process on Windows (it raises WinError 87): ask the system instead."""
-    import ctypes
-    from ctypes import wintypes
-
-    query_limited_information, still_active = 0x1000, 259
-    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    handle = kernel32.OpenProcess(query_limited_information, False, pid)
-    if not handle:
-        # Access denied means the process exists but belongs to someone else; anything else: no such process.
-        return ctypes.get_last_error() == 5
-    try:
-        code = wintypes.DWORD()
-        if not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)):
-            return True
-        return code.value == still_active
-    finally:
-        kernel32.CloseHandle(handle)
 
 
 class JobStore:
@@ -95,32 +66,35 @@ class JobStore:
         finally:
             con.execute("COMMIT")
 
-    def create(self, book_id: str, job_id: str | None = None, owner: int | None = None) -> str:
+    def create(self, book_id: str, job_id: str | None = None, pdf: str | None = None, url: str | None = None,
+               title: str | None = None) -> str:
+        """Add a queued job (no owner: any worker may take it)."""
         self.reap()
         job_id = job_id or uuid.uuid4().hex[:12]
         try:
             with closing(self._con()) as con:
-                con.execute("INSERT INTO jobs VALUES (?, ?, 'queued', NULL, NULL, ?, ?, ?)",
-                            (job_id, book_id, os.getpid() if owner is None else owner, _now(), _now()))
+                con.execute("INSERT INTO jobs (job_id, book_id, status, created_at, updated_at, pdf, url, title) "
+                            "VALUES (?, ?, 'queued', ?, ?, ?, ?, ?)", (job_id, book_id, _now(), _now(), pdf, url, title))
         except sqlite3.IntegrityError as error:
             raise AlreadyActive(book_id) from error
         return job_id
 
-    def claim(self, job_id: str, max_running: int) -> str:
-        """Try to start the job: "claimed", "wait" (all the slots are taken) or "gone" (it is not queued any more)."""
+    def claim_next(self, owner: int, max_running: int) -> dict | None:
+        """Start the oldest queued job for worker `owner`, or None (nothing queued, or all the slots taken)."""
         with closing(self._con()) as con:
             con.execute("BEGIN IMMEDIATE")  # one process at a time decides, so the limit holds for all
             try:
-                if con.execute("SELECT 1 FROM jobs WHERE job_id = ? AND status = 'queued'", (job_id,)).fetchone() is None:
-                    result = "gone"
-                elif con.execute("SELECT count(*) FROM jobs WHERE status = 'processing'").fetchone()[0] >= max_running:
-                    result = "wait"
-                else:
-                    con.execute("UPDATE jobs SET status = 'processing', updated_at = ? WHERE job_id = ?", (_now(), job_id))
-                    result = "claimed"
+                if con.execute("SELECT count(*) FROM jobs WHERE status = 'processing'").fetchone()[0] >= max_running:
+                    return None
+                row = con.execute("SELECT job_id, book_id, pdf, url, title FROM jobs WHERE status = 'queued' "
+                                  "ORDER BY created_at, rowid LIMIT 1").fetchone()
+                if row is None:
+                    return None
+                con.execute("UPDATE jobs SET status = 'processing', owner = ?, tries = tries + 1, updated_at = ? "
+                            "WHERE job_id = ?", (owner, _now(), row[0]))
+                return dict(zip(("job_id", "book_id", "pdf", "url", "title"), row))
             finally:
                 con.execute("COMMIT")
-        return result
 
     def update(self, job_id: str, status: str, pages: int | None = None, error: str | None = None) -> None:
         with closing(self._con()) as con:
@@ -139,11 +113,24 @@ class JobStore:
             return con.execute("SELECT 1 FROM jobs WHERE book_id = ? AND status IN ('queued', 'processing')", (book_id,)).fetchone() is not None
 
     def reap(self) -> int:
-        """Fail the unfinished jobs whose process is gone (a crash, a restart): they would never end."""
+        """A processing job without a heartbeat for STALE_SECONDS (its worker crashed or restarted) goes back to the queue, or fails after
+        MAX_TRIES: it would never end otherwise. Returns how many jobs were touched."""
+        cutoff = (datetime.now(timezone.utc) - timedelta(seconds=STALE_SECONDS)).isoformat(timespec="seconds")
         with closing(self._con()) as con:
-            owners = [r[0] for r in con.execute("SELECT DISTINCT owner FROM jobs WHERE status IN ('queued', 'processing')")]
-            dead = [pid for pid in owners if pid is not None and not _alive(pid)]
-            for pid in dead:
-                con.execute("UPDATE jobs SET status = 'failed', error = ?, updated_at = ? "
-                            "WHERE owner = ? AND status IN ('queued', 'processing')", (DEAD, _now(), pid))
+            dead = con.execute("SELECT job_id, tries FROM jobs WHERE status = 'processing' AND updated_at < ?", (cutoff,)).fetchall()
+            for job_id, tries in dead:
+                if tries < MAX_TRIES:
+                    con.execute("UPDATE jobs SET status = 'queued', owner = NULL, updated_at = ? WHERE job_id = ?", (_now(), job_id))
+                else:
+                    con.execute("UPDATE jobs SET status = 'failed', error = ?, updated_at = ? WHERE job_id = ?", (DEAD, _now(), job_id))
             return len(dead)
+
+    def heartbeat(self, job_id: str) -> None:
+        """The worker is still on this job."""
+        with closing(self._con()) as con:
+            con.execute("UPDATE jobs SET updated_at = ? WHERE job_id = ? AND status = 'processing'", (_now(), job_id))
+
+    def waiting(self) -> int:
+        """How many jobs are queued (for /health: a number that only grows means no worker is running)."""
+        with closing(self._con()) as con:
+            return con.execute("SELECT count(*) FROM jobs WHERE status = 'queued'").fetchone()[0]

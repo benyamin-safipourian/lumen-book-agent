@@ -88,7 +88,7 @@ def test_without_the_right_key_nobody_is_let_in_but_health_is_open(api):
     assert client.post("/v1/chat", json=BODY, headers={"X-Internal-Key": "wrong"}).status_code == 401
     assert llm[0].asked == []  # the LLM was never called
     health = client.get("/health")
-    assert health.status_code == 200 and health.json() == {"status": "ok", "books": 1}
+    assert health.status_code == 200 and health.json() == {"status": "ok", "books": 1, "queued_jobs": 0}
 
 
 def test_an_agent_without_INTERNAL_KEY_refuses_everyone(tmp_path):
@@ -101,7 +101,7 @@ def test_an_agent_without_INTERNAL_KEY_refuses_everyone(tmp_path):
 
 def test_health_works_before_any_book_is_indexed(tmp_path):
     client = TestClient(create_app(SqliteBM25(tmp_path / "nothing.db"), lambda: None, internal_key="k"))
-    assert client.get("/health").json() == {"status": "ok", "books": 0}
+    assert client.get("/health").json() == {"status": "ok", "books": 0, "queued_jobs": 0}
 
 
 def test_the_swagger_page_is_there(api):
