@@ -17,7 +17,8 @@ A student asks a question about one specific book. The agent answers only from t
 | Agent v0 (`app/agent/`): one search tool, up to 3 searches, answer with pages | done, tested with a fake LLM and tried on the real one. Slow: 25-45 s per LLM call from this machine | D56 |
 | API (`app/api/`): chat, ingest (file or URL, queued), job status, delete, health; key `X-Internal-Key` | done, tested on a real book | D58, D59 |
 | Ingest worker (`app/worker.py`): takes the queued books from `data/jobs.db` and reads them | done, tested | D70 |
-| **LangGraph graph, Docker, server** | **next step** | sections 3, 5.5 |
+| Docker (`Dockerfile`, `docker-compose.yml`): one image, services `api` and `worker` sharing `./data` | done, tried on a real book | D71 |
+| **LangGraph graph, server** | **next step** | sections 3, 5.5 |
 
 The phases and the acceptance gate of each phase are in section 7 of the design document.
 
@@ -68,6 +69,15 @@ SAMPLE/        the sample books (PDF)        models/   the tokenizer        data
 uv sync                            # with Docling (about 1 GB); its layout model downloads on the first book
 uv run python scripts/setup.py     # read -> book.md -> chunks -> search database, for every book in SAMPLE/ (a few minutes a book)
 uv run pytest
+```
+
+**With Docker** (D71): put a `.env` next to `docker-compose.yml` (copy `.env.example`; `INTERNAL_KEY` must not be empty, `chmod 600 .env`). It is never in the image: compose hands it to the containers when they start.
+
+```bash
+docker compose up -d --build       # api on port 8100 and the worker; downloads about 1.2 GB the first time
+docker compose logs -f worker      # watch a book being read
+docker compose up -d               # after changing .env (no rebuild needed)
+docker image prune                 # after an update, to drop the old image
 ```
 
 **pdftotext must be Xpdf's, not Poppler's** (D61). Poppler's pdftotext, the usual Linux package (`poppler-utils`), writes "مثالً" for "مثلاً". On Windows, Git for Windows ships Xpdf's (`mingw64/bin/pdftotext`); on Linux, take the command line tools from xpdfreader.com. `PDFTOTEXT=<path>` picks one; `app.ingest.pdf` refuses Poppler's.

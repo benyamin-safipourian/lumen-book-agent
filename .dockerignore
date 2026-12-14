@@ -1,0 +1,13 @@
+# Only the code, the tokenizer and the lock go into the image (Dockerfile copies app, models, scripts).
+.git
+.venv
+.env
+.env*
+!.env.example
+data
+SAMPLE
+tests
+docs
+**/__pycache__
+state.md
+log.md

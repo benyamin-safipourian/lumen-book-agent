@@ -1,0 +1,28 @@
+# The agent on a server (D22, D71):  docker compose up -d --build
+# Needs a .env next to this file (INTERNAL_KEY, GENERAL_API_KEY, DEEPSEEK_MODEL, base_url); it is never in the image.
+# The two services share ./data (the search database, the books, the queue of jobs): same machine only.
+
+x-agent: &agent
+  image: lumen-book-agent
+  env_file: .env
+  volumes:
+    - ./data:/app/data
+  restart: always
+
+services:
+  api:
+    <<: *agent
+    build: .  # the worker runs the same image
+    ports:
+      - "8100:8100"
+    mem_limit: 768m  # two processes of about 130 MB each, and room for the answers
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8100/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+
+  worker:
+    <<: *agent
+    command: ["uv", "run", "--no-sync", "python", "-m", "app.worker"]
+    mem_limit: 2500m  # Docling reading one book peaks at about 1.5 GB (D66)

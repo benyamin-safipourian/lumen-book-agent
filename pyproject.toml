@@ -14,6 +14,9 @@ dependencies = [
     # core, the PDF backend and the local layout model (PyTorch). A normal dependency (D68): books are
     # uploaded on the server, so every install needs it; about 1.5 GB of RAM per book (D66).
     "docling-slim[convert-core,format-pdf,models-local]>=2.150.0",
+    # Listed only so that [tool.uv.sources] below picks the CPU build on Linux (D71).
+    "torch",
+    "torchvision",
     "uvicorn>=0.54.0",
 ]
 
@@ -27,3 +30,14 @@ testpaths = ["tests"]
 pythonpath = ["."]
 # Day to day: uv run pytest -m "not slow" (about 40 s). Before a commit: uv run pytest (all).
 markers = ["slow: runs Docling on a real PDF (20 s or more each)"]
+
+# PyTorch (for Docling's layout model) without CUDA on Linux: the server has no GPU, and the CUDA
+# build would add several GB to the Docker image (D71). Windows and macOS get the CPU build anyway.
+[tool.uv.sources]
+torch = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+torchvision = [{ index = "pytorch-cpu", marker = "sys_platform == 'linux'" }]
+
+[[tool.uv.index]]
+name = "pytorch-cpu"
+url = "https://download.pytorch.org/whl/cpu"
+explicit = true
