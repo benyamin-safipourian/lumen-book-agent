@@ -44,7 +44,7 @@ def openai_llm(config: LLMConfig | None = None, timeout: float = 120) -> LLM:
 
         client = OpenAI(base_url=config.api_base, api_key=config.api_key, timeout=timeout, max_retries=1)
         extra = {"tools": tools} if tools else {}  # the library does not take tools=None
-        response = client.chat.completions.create(model=config.model, messages=messages, temperature=0.2, **extra)
+        response = client.chat.completions.create(model=config.model, messages=messages, temperature=0, **extra)  # 0: the same question gets the same answer, so eval scores move only when the code does
         message = response.choices[0].message
         calls = []
         for c in message.tool_calls or []:

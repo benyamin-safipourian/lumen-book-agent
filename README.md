@@ -18,6 +18,7 @@ A student asks a question about one specific book. The agent answers only from t
 | API (`app/api/`): chat, ingest (file or URL, queued), job status, delete, health; key `X-Internal-Key` | done, tested on a real book | D58, D59 |
 | Ingest worker (`app/worker.py`): takes the queued books from `data/jobs.db` and reads them | done, tested | D70 |
 | Docker (`Dockerfile`, `docker-compose.yml`): one image, services `api` and `worker` sharing `./data` | done, tried on a real book | D71 |
+| Evaluation (`eval/`): 53 fixed questions with labelled right passages; search scores without any LLM | baseline taken (BM25: Hit@6 0.85, MRR 0.71) | D72 |
 | **LangGraph graph, server** | **next step** | sections 3, 5.5 |
 
 The phases and the acceptance gate of each phase are in section 7 of the design document.
@@ -98,6 +99,14 @@ INTERNAL_KEY=choose-a-key uv run uvicorn app.api.main:create_app --factory --por
 uv run python -m app.worker                          # the ingest worker, next to the API (D70)
 uv run python -m app.dev_ui                          # a web page to try the search: http://127.0.0.1:8000
 uv run pytest -m "not slow"                          # quick tests (about 40 seconds); uv run pytest = all, before a commit
+```
+
+Evaluation (D72): the questions in `eval/questions.jsonl` are fixed; each names its right passages by page and a short sentence of the book.
+
+```bash
+uv run python -m eval.run_eval                              # search scores, a few seconds, no LLM
+uv run python -m eval.run_eval --compare bm25-baseline      # after a change: before and after, and which questions moved
+uv run python -m eval.run_eval --agent --save NAME          # also ask the agent (LLM of .env, about 30 s a question)
 ```
 
 Review scripts (output goes to `data/review/`):
