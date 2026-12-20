@@ -28,8 +28,11 @@ qdrant_storage/
 *.sqlite
 *.sqlite3
 
-# Eval outputs
-eval/results/
+# Eval outputs; the baselines stay in git (D72: the one-time grades cannot be made again)
+eval/results/*
+!eval/results/bm25-baseline.json
+!eval/results/agent-baseline.json
+!eval/results/agent-baseline-grades.json
 
 # Logs
 *.log
