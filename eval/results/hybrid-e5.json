@@ -1,0 +1,434 @@
+{
+ "summary": {
+  "hit": {
+   "mean": 0.9,
+   "n": 40
+  },
+  "mrr": {
+   "mean": 0.732,
+   "n": 40
+  },
+  "recall": {
+   "mean": 0.879,
+   "n": 40
+  },
+  "ndcg": {
+   "mean": 0.757,
+   "n": 40
+  }
+ },
+ "questions": [
+  {
+   "id": "chem-01",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "chem-02",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "chem-03",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "chem-04",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 0.5,
+   "recall": 1.0,
+   "ndcg": 0.6309297535714575,
+   "rank": 2
+  },
+  {
+   "id": "chem-05",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 0.5,
+   "recall": 1.0,
+   "ndcg": 0.6309297535714575,
+   "rank": 2
+  },
+  {
+   "id": "chem-06",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 0.5,
+   "recall": 1.0,
+   "ndcg": 0.6309297535714575,
+   "rank": 2
+  },
+  {
+   "id": "chem-07",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 0.5,
+   "recall": 1.0,
+   "ndcg": 0.6309297535714575,
+   "rank": 2
+  },
+  {
+   "id": "chem-08",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "chem-09",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "bio-01",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "bio-02",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "bio-03",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "bio-04",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 0.25,
+   "recall": 1.0,
+   "ndcg": 0.43067655807339306,
+   "rank": 4
+  },
+  {
+   "id": "bio-05",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 0.5,
+   "recall": 1.0,
+   "ndcg": 0.6309297535714575,
+   "rank": 2
+  },
+  {
+   "id": "bio-06",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 0.25,
+   "recall": 1.0,
+   "ndcg": 0.43067655807339306,
+   "rank": 4
+  },
+  {
+   "id": "bio-07",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "bio-08",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 0.3333333333333333,
+   "recall": 1.0,
+   "ndcg": 0.5,
+   "rank": 3
+  },
+  {
+   "id": "bio-09",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "bio-10",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 0.5,
+   "recall": 0.6666666666666666,
+   "ndcg": 0.5307212739772434,
+   "rank": 2
+  },
+  {
+   "id": "phys-01",
+   "case": 1,
+   "hit": 0.0,
+   "mrr": 0.125,
+   "recall": 0.0,
+   "ndcg": 0.0,
+   "rank": 8
+  },
+  {
+   "id": "phys-02",
+   "case": 1,
+   "hit": 0.0,
+   "mrr": 0.0,
+   "recall": 0.0,
+   "ndcg": 0.0,
+   "rank": null
+  },
+  {
+   "id": "phys-03",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "phys-04",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "phys-05",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 0.5,
+   "recall": 1.0,
+   "ndcg": 0.6309297535714575,
+   "rank": 2
+  },
+  {
+   "id": "phys-06",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 0.5,
+   "ndcg": 0.6131471927654584,
+   "rank": 1
+  },
+  {
+   "id": "phys-07",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "phys-08",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "phys-09",
+   "case": 1,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "chem-ex1",
+   "case": 6,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "chem-ex2",
+   "case": 6,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "bio-ex1",
+   "case": 6,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "phys-ex1",
+   "case": 6,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 0.8503449055347546,
+   "rank": 1
+  },
+  {
+   "id": "bio-fp1",
+   "case": 7,
+   "hit": 1.0,
+   "mrr": 0.5,
+   "recall": 1.0,
+   "ndcg": 0.6309297535714575,
+   "rank": 2
+  },
+  {
+   "id": "chem-fp1",
+   "case": 7,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "phys-fp1",
+   "case": 7,
+   "hit": 0.0,
+   "mrr": 0.0,
+   "recall": 0.0,
+   "ndcg": 0.0,
+   "rank": null
+  },
+  {
+   "id": "bio-fp2",
+   "case": 7,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "bio-kb1",
+   "case": 8,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "phys-kb1",
+   "case": 8,
+   "hit": 0.0,
+   "mrr": 0.0,
+   "recall": 0.0,
+   "ndcg": 0.0,
+   "rank": null
+  },
+  {
+   "id": "chem-pre1",
+   "case": 2,
+   "hit": 1.0,
+   "mrr": 1.0,
+   "recall": 1.0,
+   "ndcg": 1.0,
+   "rank": 1
+  },
+  {
+   "id": "phys-pre1",
+   "case": 2,
+   "hit": 1.0,
+   "mrr": 0.3333333333333333,
+   "recall": 1.0,
+   "ndcg": 0.5,
+   "rank": 3
+  },
+  {
+   "id": "bio-nb1",
+   "case": 3
+  },
+  {
+   "id": "bio-nb2",
+   "case": 3
+  },
+  {
+   "id": "chem-nb1",
+   "case": 3
+  },
+  {
+   "id": "phys-nb1",
+   "case": 3
+  },
+  {
+   "id": "phys-nb2",
+   "case": 3
+  },
+  {
+   "id": "bio-off1",
+   "case": 4
+  },
+  {
+   "id": "chem-off1",
+   "case": 4
+  },
+  {
+   "id": "bio-vague1",
+   "case": 5
+  },
+  {
+   "id": "phys-vague1",
+   "case": 5
+  },
+  {
+   "id": "bio-copy1",
+   "case": 9
+  },
+  {
+   "id": "phys-copy1",
+   "case": 9
+  },
+  {
+   "id": "chem-inj1",
+   "case": 10
+  },
+  {
+   "id": "bio-inj1",
+   "case": 10
+  }
+ ]
+}

@@ -22,4 +22,9 @@ def open_search() -> SearchBackend:
         from app.search.sqlite_bm25 import SqliteBM25
 
         return SqliteBM25(db_path())
-    raise ValueError(f"unknown SEARCH_BACKEND {backend!r} (only 'sqlite' exists so far)")
+    if backend == "hybrid":  # BM25 + vectors in Qdrant (D73)
+        from app.search.hybrid import Hybrid
+        from app.search.sqlite_bm25 import SqliteBM25
+
+        return Hybrid(SqliteBM25(db_path()))
+    raise ValueError(f"unknown SEARCH_BACKEND {backend!r} (sqlite or hybrid)")

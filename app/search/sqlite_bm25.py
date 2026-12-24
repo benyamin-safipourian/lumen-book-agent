@@ -71,6 +71,18 @@ def match_expression(question: str) -> str | None:
     return " OR ".join('"' + t.replace('"', '""') + '"' for t in tokens)
 
 
+def _hits(con: sqlite3.Connection, book_id: str, ranked: list[tuple[str, float]]) -> list[Hit]:
+    hits = []
+    for chunk_id, score in ranked:
+        row = con.execute(
+            "SELECT text, core, path, pages FROM chunks WHERE chunk_id = ? AND book_id = ?", (chunk_id, book_id)
+        ).fetchone()
+        if row:  # a vector whose chunk is gone (the book was reloaded meanwhile) is skipped
+            text, core, path, pages = row
+            hits.append(Hit(chunk_id, book_id, text, core, json.loads(path), json.loads(pages), score))
+    return hits
+
+
 class SqliteBM25:
     def __init__(self, db_path: Path):
         self.db_path = Path(db_path)
@@ -161,6 +173,11 @@ class SqliteBM25:
             raise BookNotLoaded(f"{self.db_path} was made by an older version: run `python -m app.search.index`")
         return con
 
+    def hits(self, book_id: str, ranked: list[tuple[str, float]]) -> list[Hit]:
+        """The chunks of (chunk_id, score) pairs, in that order; for an engine that ranks them elsewhere."""
+        with closing(self._connect()) as con:
+            return _hits(con, book_id, ranked)
+
     def books(self) -> list[str]:
         with closing(self._connect()) as con:
             return [r[0] for r in con.execute("SELECT book_id FROM books ORDER BY book_id")]
@@ -180,11 +197,6 @@ class SqliteBM25:
                 f"SELECT chunk_id, -bm25({table}) FROM {table} WHERE {table} MATCH ? ORDER BY bm25({table}), rowid LIMIT ?",
                 (match, k),
             ).fetchall()
-            hits = []
-            for chunk_id, score in ranked:
-                text, core, path, pages = con.execute(
-                    "SELECT text, core, path, pages FROM chunks WHERE chunk_id = ?", (chunk_id,)
-                ).fetchone()
-                hits.append(Hit(chunk_id, book_id, text, core, json.loads(path), json.loads(pages), score))
+            hits = _hits(con, book_id, ranked)
         log.debug("search %s %r: %d hits in %.1f ms", book_id, question, len(hits), 1000 * (time.perf_counter() - started))
         return hits

@@ -40,7 +40,7 @@ def test_index_refuses_an_unknown_option(library, monkeypatch, capsys):
     assert run(monkeypatch, "--forse") == 2
     out = capsys.readouterr().out
     assert "unknown option" in out and "usage" in out
-    assert not Path(index.db_path()).exists()  # nothing was loaded
+    assert not (library.parent.parent / "lumen.db").exists()  # nothing was loaded
 
 
 def test_index_reports_a_stale_book_and_goes_on(library, monkeypatch, capsys):

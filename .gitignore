@@ -18,10 +18,11 @@ data/
 # Books used only to check how the pipeline does on a book it was not tuned on (never committed).
 SAMPLE/unseen/
 
-# Models and indexes. The small tokenizer file is committed so a fresh clone works
-# (public file of multilingual-e5-small, MIT licence); big models are not.
+# Models and indexes. The small files of multilingual-e5-small (tokenizer, configs; MIT licence) are
+# committed so a fresh clone works; its weights (470 MB) are not: see "Hybrid search" in README.md.
 models/*
 !models/e5-small/
+models/e5-small/model.safetensors
 *.onnx
 *.gguf
 qdrant_storage/
@@ -33,6 +34,7 @@ eval/results/*
 !eval/results/bm25-baseline.json
 !eval/results/agent-baseline.json
 !eval/results/agent-baseline-grades.json
+!eval/results/hybrid-e5.json
 
 # Logs
 *.log

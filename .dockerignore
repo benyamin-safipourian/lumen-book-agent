@@ -1,4 +1,5 @@
 # Only the code, the tokenizer and the lock go into the image (Dockerfile copies app, models, scripts).
+# The e5 weights stay out: the embed container reads them from ./models/e5-small (D73).
 .git
 .venv
 .env
@@ -10,4 +11,5 @@ tests
 docs
 **/__pycache__
 state.md
+models/e5-small/model.safetensors
 log.md

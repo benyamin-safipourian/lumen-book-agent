@@ -29,18 +29,23 @@ RUN pdftotext -v 2>&1 | grep -qi "glyph & cog"
 RUN pip install --no-cache-dir uv==0.11.17
 WORKDIR /app
 
-# The libraries first, so a change of the code does not download them again.
+# The libraries first, so a change of the code does not download them again. The cache mounts keep the
+# downloads outside the image (1.5 GB less) and outlive the layers, which Docker drops when its cache is full.
 COPY pyproject.toml uv.lock .python-version ./
-RUN uv sync --frozen --no-dev --no-install-project
-COPY app ./app
-COPY models ./models
-COPY scripts ./scripts
-RUN uv sync --frozen --no-dev
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev --no-install-project
 
 # Docling's layout model in the image: the first upload does not wait for a download, and the
 # services need no internet (HF_HUB_OFFLINE). The same repo and revision Docling asks for.
-RUN uv run --no-sync python -c "from huggingface_hub import snapshot_download; snapshot_download('docling-project/docling-layout-heron', revision='main')"
+# Before the code, so a change of the code does not download it again.
+RUN --mount=type=cache,target=/root/.cache/hf \
+    HF_HOME=/root/.cache/hf uv run --no-sync python -c "from huggingface_hub import snapshot_download; snapshot_download('docling-project/docling-layout-heron', revision='main')" \
+    && cp -a /root/.cache/hf /opt/hf
 ENV HF_HUB_OFFLINE=1
+
+COPY app ./app
+COPY models ./models
+COPY scripts ./scripts
+RUN --mount=type=cache,target=/root/.cache/uv uv sync --frozen --no-dev
 
 EXPOSE 8100
 CMD ["uv", "run", "--no-sync", "uvicorn", "app.api.main:create_app", "--factory", "--host", "0.0.0.0", "--port", "8100", "--workers", "2"]

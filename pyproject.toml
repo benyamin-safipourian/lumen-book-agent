@@ -18,6 +18,8 @@ dependencies = [
     "torch",
     "torchvision",
     "uvicorn>=0.54.0",
+    "qdrant-client>=1.20.1",
+    "transformers>=5.23",
 ]
 
 [dependency-groups]

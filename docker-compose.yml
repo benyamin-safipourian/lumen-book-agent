@@ -1,12 +1,19 @@
 # The agent on a server (D22, D71):  docker compose up -d --build
 # Needs a .env next to this file (INTERNAL_KEY, GENERAL_API_KEY, DEEPSEEK_MODEL, base_url); it is never in the image.
-# The two services share ./data (the search database, the books, the queue of jobs): same machine only.
+# api and worker share ./data (the search database, the books, the queue of jobs): same machine only.
+# Hybrid search (D73): qdrant holds the vectors and embed makes them; both are servers, so the api
+# and the worker use them at the same time, and the model is in RAM once.
 
 x-agent: &agent
   image: lumen-book-agent
   env_file: .env
+  environment:
+    SEARCH_BACKEND: hybrid
+    QDRANT_URL: http://qdrant:6333
+    EMBED_URL: http://embed:80
   volumes:
     - ./data:/app/data
+  depends_on: [qdrant, embed]
   restart: always
 
 services:
@@ -26,3 +33,23 @@ services:
     <<: *agent
     command: ["uv", "run", "--no-sync", "python", "-m", "app.worker"]
     mem_limit: 2500m  # Docling reading one book peaks at about 1.5 GB (D66)
+
+  qdrant:
+    image: qdrant/qdrant:v1.20.4
+    environment:
+      QDRANT__TELEMETRY_DISABLED: "true"  # it would send usage reports to qdrant.io
+    volumes:
+      - ./data/qdrant-server:/qdrant/storage  # not data/qdrant: that is the in-process copy of a laptop without Docker
+    restart: always
+    mem_limit: 512m
+
+  embed:  # Hugging Face's Text Embeddings Inference, serving multilingual-e5-small
+    image: ghcr.io/huggingface/text-embeddings-inference:cpu-1.10.1
+    # The model comes from ./models/e5-small, not a download (the owner's choice): put model.safetensors there
+    # first (README, "Hybrid search"). Small batches: the defaults (16384 tokens, a tokenizer per CPU) pass
+    # 1 GB while warming up and get killed.
+    command: ["--model-id", "/model", "--max-batch-tokens", "2048", "--tokenization-workers", "2"]
+    volumes:
+      - ./models/e5-small:/model:ro
+    restart: always
+    mem_limit: 1536m  # uses 800-1000 MB; 1 GB left no room (the owner's choice)

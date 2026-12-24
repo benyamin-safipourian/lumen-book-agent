@@ -1,4 +1,4 @@
-"""Load the chunks of the books into the search index (SQLite).
+"""Load the chunks of the books into the search index (SQLite, and Qdrant when SEARCH_BACKEND=hybrid).
 
 Usage:
     uv run python -m app.search.index              # every book in data/books
@@ -17,8 +17,7 @@ the books by itself.
 import sys
 from pathlib import Path
 
-from app.search import db_path
-from app.search.sqlite_bm25 import SqliteBM25
+from app.search import open_search
 
 BOOKS = Path("data/books")
 USAGE = "usage: python -m app.search.index [--force] [book_id ...]"
@@ -34,7 +33,7 @@ def main() -> int:
         print(f"{BOOKS} not found: run from the root of the repo, after scripts/setup.py")
         return 1
     stems = stems or sorted(p.name for p in BOOKS.iterdir() if (p / "chunks.json").exists())
-    engine = SqliteBM25(db_path())
+    engine = open_search()
     failed = 0
     for stem in stems:
         try:

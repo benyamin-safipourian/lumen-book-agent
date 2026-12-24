@@ -13,11 +13,11 @@ A student asks a question about one specific book. The agent answers only from t
 | Reading the PDF (`app/ingest/pdf.py`): Docling for blocks and heading levels, Xpdf `pdftotext` for the text | done, tested | D61 (replaces D36, D46) |
 | Layer 1 cleaning and layer 2 search tokens (`app/analysis/`) | done, tested | D39 to D45 |
 | Chunker (`app/ingest/chunker.py`) | done, tested. Open: parent-child retrieval and LLM context sentence | D47 to D51 |
-| Search (BM25 in SQLite, `app/search/`) | done, tested. Swappable engine; Qdrant comes in phase 3 | D53 |
+| Search (`app/search/`): BM25 in SQLite, or hybrid (BM25 + e5 vectors in Qdrant, fused by rank) | done, tested. Hybrid: Hit@6 0.85 -> 0.90 | D53, D73 |
 | Agent v0 (`app/agent/`): one search tool, up to 3 searches, answer with pages | done, tested with a fake LLM and tried on the real one. Slow: 25-45 s per LLM call from this machine | D56 |
 | API (`app/api/`): chat, ingest (file or URL, queued), job status, delete, health; key `X-Internal-Key` | done, tested on a real book | D58, D59 |
 | Ingest worker (`app/worker.py`): takes the queued books from `data/jobs.db` and reads them | done, tested | D70 |
-| Docker (`Dockerfile`, `docker-compose.yml`): one image, services `api` and `worker` sharing `./data` | done, tried on a real book | D71 |
+| Docker (`Dockerfile`, `docker-compose.yml`): one image, services `api` and `worker` sharing `./data`, plus `qdrant` and `embed` (TEI) | done, tried on a real book and a real question | D71, D73 |
 | Evaluation (`eval/`): 53 fixed questions with labelled right passages; search scores without any LLM | baseline taken (BM25: Hit@6 0.85, MRR 0.71) | D72 |
 | **LangGraph graph, server** | **next step** | sections 3, 5.5 |
 
@@ -75,11 +75,29 @@ uv run pytest
 **With Docker** (D71): put a `.env` next to `docker-compose.yml` (copy `.env.example`; `INTERNAL_KEY` must not be empty, `chmod 600 .env`). It is never in the image: compose hands it to the containers when they start.
 
 ```bash
-docker compose up -d --build       # api on port 8100 and the worker; downloads about 1.2 GB the first time
+docker compose up -d --build       # api on port 8100, the worker, qdrant, embed; downloads about 2.5 GB the first time
 docker compose logs -f worker      # watch a book being read
 docker compose up -d               # after changing .env (no rebuild needed)
 docker image prune                 # after an update, to drop the old image
 ```
+
+**Hybrid search** (D73): Docker runs it (`SEARCH_BACKEND=hybrid`); without Docker the default is BM25 alone.
+The `embed` container (Hugging Face's Text Embeddings Inference) reads the model from `models/e5-small/`, never
+from the internet. Everything there is in git except the weights, `model.safetensors` (470 MB): copy that one file
+by hand, from another machine of the project or from
+`https://huggingface.co/intfloat/multilingual-e5-small/resolve/main/model.safetensors`.
+
+```bash
+SEARCH_BACKEND=hybrid uv run python -m app.search.index      # without Docker: vectors in data/qdrant, model run in this process
+docker compose exec api uv run --no-sync python -m app.search.index   # with Docker: after the first start, for the books already in data/
+SEARCH_BACKEND=hybrid uv run python -m eval.run_eval --compare bm25-baseline
+```
+
+If `embed` or `qdrant` is down, searches answer with BM25 alone and the log says `BM25 alone, the vector search is down`;
+reading a new book fails until both are back.
+
+Without Docker, `data/qdrant` can be open in one process at a time (the eval, the index command), not in the API and the
+worker together: use Docker for that.
 
 **pdftotext must be Xpdf's, not Poppler's** (D61). Poppler's pdftotext, the usual Linux package (`poppler-utils`), writes "مثالً" for "مثلاً". On Windows, Git for Windows ships Xpdf's (`mingw64/bin/pdftotext`); on Linux, take the command line tools from xpdfreader.com. `PDFTOTEXT=<path>` picks one; `app.ingest.pdf` refuses Poppler's.
 
@@ -119,7 +137,7 @@ Review scripts (output goes to `data/review/`):
 | `python -m app.dev_ui` | A page in the browser to try the search: pick a book, type a question, see the chunks with the found words marked, the pages, the heading path and the tokens of the question. The button "از ایجنت بپرس" asks the agent (calls the LLM of `.env`, 30-60 s): the answer shows with [1] buttons that jump to the source chunk and its pages. Only listens on 127.0.0.1 (the books are copyrighted); development tool, not the product API |
 | `scripts/check_llm.py` | Does the LLM key in `.env` work (standard library only; the key is never printed) |
 
-The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERTa, shared by `multilingual-e5-small` and `BGE-M3`). It is `models/e5-small/tokenizer.json` (17 MB, MIT licence, committed).
+The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERTa, shared by `multilingual-e5-small` and `BGE-M3`). It is `models/e5-small/tokenizer.json` (17 MB, MIT licence, committed), the same file the `embed` container uses.
 
 `tests/test_books.py` needs the PDFs in `SAMPLE/` and is skipped without them. 
 
