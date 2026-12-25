@@ -74,7 +74,7 @@
     <input id="q" type="search" placeholder="سؤال را بنویسید…" aria-label="سؤال" required>
     <div class="buttons">
       <button class="primary" type="submit">جست‌وجو</button>
-      <button id="ask" type="button" title="جواب کامل با مدل زبانی، حدود یک دقیقه">از ایجنت بپرس</button>
+      <button id="ask" type="button" title="جواب کامل با مدل زبانی، حدود نیم دقیقه">از ایجنت بپرس</button>
     </div>
     <div class="row">
       <select id="book" aria-label="کتاب"></select>
@@ -209,11 +209,31 @@ async function ask() {
   const buttons = [...document.querySelectorAll("button")]; buttons.forEach((b) => (b.disabled = true));
   results.textContent = ""; status.className = "";
   const started = Date.now();
-  const tick = setInterval(() => { status.textContent = `در حال پرسیدن از ایجنت… ${Math.round((Date.now() - started) / 1000)} ثانیه (معمولاً حدود یک دقیقه)`; }, 500);
+  let doing = "در حال فهمیدن سؤال", live = null, data = null;
+  const tick = setInterval(() => { status.textContent = `${doing}… ${Math.round((Date.now() - started) / 1000)} ثانیه`; }, 200);
+  const show = (event) => {
+    if (event.error) throw new Error(event.error);
+    if (event.done) data = event.done;
+    if (event.stage) {  // a new stage takes back the text before it
+      results.textContent = ""; live = null;
+      if (event.stage === "searching") doing = "در حال جست‌وجو و خواندن کتاب: " + event.queries.join(" ، ");
+      if (event.stage === "writing") doing = "در حال نوشتن جواب";
+    }
+    if (event.text) {
+      if (!live) { const card = document.createElement("article"); card.className = "answer"; live = document.createElement("p"); live.className = "body"; card.append(live); results.append(card); }
+      live.append(event.text);
+    }
+  };
   try {
     const response = await fetch("/api/ask?" + new URLSearchParams({ book, q }), { headers: { "X-Ask": "1" } });
-    const data = await response.json();
-    if (!response.ok) throw new Error(data.error || response.statusText);
+    if (!response.ok) throw new Error((await response.json()).error || response.statusText);
+    const reader = response.body.pipeThrough(new TextDecoderStream()).getReader();
+    for (let rest = "", part = await reader.read(); !part.done; part = await reader.read()) {
+      const lines = (rest + part.value).split("\n"); rest = lines.pop();
+      lines.forEach((line) => show(JSON.parse(line)));
+    }
+    if (!data) throw new Error("جواب نیمه‌کاره ماند");
+    results.textContent = "";
     status.textContent = `جواب در ${Math.round(data.ms / 1000)} ثانیه · جست‌وجوهای ایجنت: ${data.queries.join(" ، ") || "—"}`;
     results.append(answerCard(data));
     data.sources.forEach((s) => results.append(sourceCard(s)));

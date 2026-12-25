@@ -27,6 +27,7 @@ services:
       # Missing: compose stops with this message, instead of starting an api that cannot answer.
       GENERAL_API_KEY: ${GENERAL_API_KEY:?set it in the shell or in .env}
       INTERNAL_KEY: ${INTERNAL_KEY:?set it in the shell or in .env}
+      MAX_QUESTIONS_PER_DAY: ${MAX_QUESTIONS_PER_DAY:-30}  # of one user; 0 = no limit (D85)
     ports:
       - "8100:8100"
     mem_limit: 768m  # two processes of about 130 MB each, and room for the answers

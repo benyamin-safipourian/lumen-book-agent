@@ -72,7 +72,7 @@ uv run python scripts/setup.py     # read -> book.md -> chunks -> search databas
 uv run pytest
 ```
 
-**With Docker** (D71, D74): it needs two secrets, `GENERAL_API_KEY` (the LLM) and `INTERNAL_KEY` (what the platform's backend sends us). They are never in the image or in git. `base_url` and `DEEPSEEK_MODEL` have defaults in `docker-compose.yml`.
+**With Docker** (D71, D74): it needs two secrets, `GENERAL_API_KEY` (the LLM) and `INTERNAL_KEY` (what the platform's backend sends us). They are never in the image or in git. `base_url` and `DEEPSEEK_MODEL` have defaults in `docker-compose.yml`. So has `MAX_QUESTIONS_PER_DAY` (30 questions a day for one `user_id`, over it `429`; 0 = no limit): set the variable and run `docker compose up -d` again to change it (D85).
 
 - On a laptop: a `.env` next to `docker-compose.yml` (copy `.env.example`); compose reads it by itself. A `base_url` in it wins over the default.
 - On a server, no file: type them once as variables of the shell. Docker keeps them for the containers, also after a reboot; they are needed again only for the next `docker compose` command in a new shell.
@@ -164,7 +164,9 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 
 | Endpoint | What |
 |---|---|
-| `POST /v1/chat` | `{book_id, question, history?, reader?}` -> `{answer_md, citations, case, trace_id}` |
+| `POST /v1/chat` | `{book_id, question, history?, reader?, user_id?}` -> `{answer_md, citations, case, trace_id}` |
+| `POST /v1/chat/stream` | the same body; Server-Sent Events while the answer is written (D84): `stage` (`thinking`, `searching` with its `queries`, `writing`; clear the text shown so far), `text` (`{text}`, add it), `done` (exactly the answer of `/v1/chat`, show it instead), `error` (`{status, detail}`). Closing the connection stops the LLM |
+| `GET /v1/questions`, `GET /v1/usage` | the last questions with their path (searches, sources, steps), and the questions, tokens and dollars of each user and book (D85). For people: **`/admin`**, a page that asks for `INTERNAL_KEY` |
 | `POST /v1/books/{book_id}/ingest` | form fields `title` (required: the name of the book, entered by the admin) and `file` (a PDF) or `url` -> `202 {job_id}`; the job is queued and the worker reads the book, one book at a time |
 | `GET /v1/ingest-jobs/{job_id}` | `{status: queued/processing/done/failed, pages, error?}` |
 | `DELETE /v1/books/{book_id}` | removes the book from the index and from the disk (`204`) |

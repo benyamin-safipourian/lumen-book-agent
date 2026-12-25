@@ -12,13 +12,15 @@ reply is the fixed sentence OFF_TOPIC, so nobody can make the model write someth
 import json
 import re
 import time
+from contextlib import closing
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Iterator, Literal
 
 from app.agent.llm import LLM, Reply
 from app.search import BookNotLoaded, Hit, SearchBackend
 
+Event = tuple[str, object]  # a name and its value, see answer_events
 BOOKS = Path("data/books")
 MAX_SEARCHES = 5  # a problem may need several things, each searched on its own (D80)
 MAX_ROUNDS = 2  # turns with searches in them: every turn is a wait for the student, several searches in one turn are not
@@ -129,13 +131,54 @@ def _format(sources: list[Source]) -> str:
 
 
 def answer(question: str, book_id: str, engine: SearchBackend, llm: LLM, history: list[dict] | None = None) -> Answer:
+    for _, value in answer_events(question, book_id, engine, llm, history):
+        pass
+    return value
+
+
+def answer_events(question: str, book_id: str, engine: SearchBackend, llm: LLM, history: list[dict] | None = None) -> Iterator[Event]:
+    """`answer`, told while it happens (D84):
+
+        stage    {"stage": "thinking"}, {"stage": "searching", "queries": [...]} or {"stage": "writing"};
+                 a new stage takes back the text that came before it
+        text     the next piece of the answer; "" while the model thinks (a streaming LLM only)
+        sources  every source so far, after the searches of one turn
+        step     an LLM call that ended (see Answer.steps)
+        answer   the Answer: the last event, and the one that counts
+
+    Closing the generator stops the LLM too."""
     steps: list[dict] = []
-    result = _run(question, book_id, engine, llm, history, steps)
+    result = yield from _run(question, book_id, engine, llm, history, steps)
     result.steps = steps
-    return result
+    yield "answer", result
 
 
-def _run(question: str, book_id: str, engine: SearchBackend, llm: LLM, history: list[dict] | None, steps: list[dict]) -> Answer:
+def _showable(text: str, numbered: list[Source]) -> str:
+    """The part of an unfinished answer that may be seen: nothing before the first citation of a real source, because
+    an answer without one is never shown, and no half written "[1"."""
+    text = re.sub(r"\[\d*$", "", text)
+    cited = {int(n) for n in re.findall(r"\[(\d+)\]", text)}
+    return text if cited & {s.number for s in numbered} else ""
+
+
+def _listen(reply: Reply | Iterator[str | Reply], numbered: list[Source]) -> Iterator[Event]:
+    """Pass on what a streaming LLM writes, as far as it may be seen. Returns the whole reply."""
+    if isinstance(reply, Reply):
+        return reply
+    text, shown = "", 0
+    with closing(reply):  # when nobody listens any more, the model must stop now
+        for item in reply:
+            if isinstance(item, str):
+                text += item
+                new = _showable(text, numbered)[shown:]
+                if new and not shown:
+                    yield "stage", {"stage": "writing"}
+                shown += len(new)
+                yield "text", new
+    return item
+
+
+def _run(question: str, book_id: str, engine: SearchBackend, llm: LLM, history: list[dict] | None, steps: list[dict]) -> Iterator[Event]:
     question = question.strip()
     if not question:
         raise ValueError("the question is empty")
@@ -154,13 +197,15 @@ def _run(question: str, book_id: str, engine: SearchBackend, llm: LLM, history: 
     end = time.monotonic() + TIME_LIMIT
     nudged = False
 
+    yield "stage", {"stage": "thinking"}
     for _ in range(MAX_SEARCHES + 3):  # a model that keeps asking for tools must still end
         now = time.monotonic()
         can_search = rounds < MAX_ROUNDS and len(queries) < MAX_SEARCHES and now < end - TIME_LIMIT / 2
         searched = len(queries)
-        reply: Reply = llm(messages, TOOLS if can_search else None, end - now)
+        reply: Reply = yield from _listen(llm(messages, TOOLS if can_search else None, end - now), numbered)
         steps.append({"ms": round(1000 * (time.monotonic() - now)), "in": reply.tokens_in, "out": reply.tokens_out,
                       "tools": [c.name for c in reply.tool_calls]})
+        yield "step", steps[-1]
         for call in reply.tool_calls:
             text = str(call.arguments.get("question", "")).strip()
             if call.name == "ask_student" and text:
@@ -198,7 +243,10 @@ def _run(question: str, book_id: str, engine: SearchBackend, llm: LLM, history: 
                         fresh.append(source)
                 result = _format(fresh) if fresh or not hits else "فقط منبع\u200cهایی بود که قبلا\u064b دیده\u200cای."
             messages.append({"role": "tool", "tool_call_id": call.id, "content": result})
-        rounds += len(queries) > searched
+        if len(queries) > searched:
+            rounds += 1
+            yield "stage", {"stage": "searching", "queries": queries[searched:]}
+            yield "sources", list(numbered)
     return _finish("", numbered, queries, grounded=False)
 
 

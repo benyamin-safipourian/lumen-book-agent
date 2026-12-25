@@ -6,7 +6,7 @@ Usage:
 
 It only listens on this computer (127.0.0.1) because the books are copyrighted.
 The page asks three JSON endpoints: /api/books, /api/search?book=&q=&k= and /api/ask?book=&q=
-(the agent: it calls the LLM of .env and takes about a minute).
+(the agent: it calls the LLM of .env; JSON lines while it works, the last one has the answer).
 Standard library only; the real API of the product (phase 6) is a separate thing.
 """
 
@@ -15,10 +15,12 @@ import json
 import re
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from itertools import chain
 from pathlib import Path
+from typing import Iterator
 from urllib.parse import parse_qs, urlparse
 
-from app.agent.agent import answer
+from app.agent.agent import answer_events
 from app.agent.llm import LLM, clean_error, openai_llm
 from app.analysis.pipeline import lexical_tokens
 from app.search import BookNotLoaded, SearchBackend, open_search
@@ -76,10 +78,15 @@ def search_response(engine: SearchBackend, book: str, question: str, k: int) -> 
     }
 
 
-def ask_response(engine: SearchBackend, llm: LLM, book: str, question: str) -> dict:
+def ask_events(engine: SearchBackend, llm: LLM, book: str, question: str) -> Iterator[dict]:
+    """{"stage": ...} and {"text": ...} while the agent works, then {"done": the answer}."""
     started = time.perf_counter()
-    result = answer(question, book, engine, llm)
-    return {
+    for kind, result in answer_events(question, book, engine, llm):
+        if kind == "stage":
+            yield result
+        elif kind == "text" and result:
+            yield {"text": result}
+    yield {"done": {
         "book": book,
         "question": question,
         "answer": result.text,
@@ -90,7 +97,7 @@ def ask_response(engine: SearchBackend, llm: LLM, book: str, question: str) -> d
             {"number": s.number, "chunk_id": s.hit.chunk_id, "pages": s.hit.pages, "path": s.hit.path, "text": s.hit.text}
             for s in result.sources
         ],
-    }
+    }}
 
 
 def make_handler(engine: SearchBackend, llm_factory=openai_llm):
@@ -108,6 +115,25 @@ def make_handler(engine: SearchBackend, llm_factory=openai_llm):
 
         def send_json(self, status: int, data: dict) -> None:
             self.send(status, json.dumps(data, ensure_ascii=False).encode("utf-8"), "application/json; charset=utf-8")
+
+        def send_lines(self, events: Iterator[dict]) -> None:
+            self.send_response(200)
+            self.send_header("Content-Type", "application/x-ndjson; charset=utf-8")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+
+            def all_events() -> Iterator[dict]:
+                try:
+                    yield from events
+                except Exception as error:  # the LLM broke off in the middle
+                    yield {"error": clean_error(error)}
+
+            try:
+                for event in all_events():
+                    self.wfile.write(json.dumps(event, ensure_ascii=False).encode("utf-8") + b"\n")
+                    self.wfile.flush()
+            except OSError:  # the page was closed
+                pass
 
         def do_GET(self):
             # A web page from elsewhere must not use this server: not by name (DNS rebinding), and not
@@ -146,13 +172,16 @@ def make_handler(engine: SearchBackend, llm_factory=openai_llm):
                 if not re.fullmatch(r"[A-Za-z0-9_]+", book) or not question:
                     return self.send_json(400, {"error": "choose a book and write a question"})
                 try:
-                    self.send_json(200, ask_response(engine, llm_factory(), book, question))
+                    events = ask_events(engine, llm_factory(stream=True), book, question)
+                    first = next(events)
                 except BookNotLoaded as error:
                     self.send_json(404, {"error": str(error)})
                 except RuntimeError as error:  # the settings of the LLM are missing
                     self.send_json(503, {"error": str(error)})
                 except Exception as error:  # the LLM did not answer: say so, never crash the page
                     self.send_json(502, {"error": clean_error(error)})
+                else:
+                    self.send_lines(chain([first], events))
             else:
                 self.send_json(404, {"error": "not found"})
 

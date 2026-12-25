@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="fa" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>سؤال‌های دانش‌آموزها</title>
+<style>
+  :root { color-scheme: light dark; --bg: #f6f5f1; --card: #fff; --ink: #1d1d1f; --muted: #5f5f66; --line: #e3e1da; --accent: #1f6f5c; --on: #fff; --danger: #b3261e; }
+  @media (prefers-color-scheme: dark) { :root { --bg: #17181a; --card: #202225; --ink: #ececee; --muted: #a4a4ac; --line: #33353a; --accent: #5cc0a5; --on: #10201b; --danger: #ff8a80; } }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.9 "Vazirmatn", "Vazir", Tahoma, "Segoe UI", sans-serif; }
+  main { max-width: 960px; margin: 0 auto; padding: 24px 16px 64px; }
+  h1 { font-size: 22px; margin: 0 0 16px; } h2 { font-size: 17px; margin: 28px 0 8px; }
+  form { display: flex; gap: 8px; flex-wrap: wrap; align-items: end; }
+  label { display: grid; font-size: 14px; color: var(--muted); }
+  input, button { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px 12px; }
+  button { background: var(--accent); color: var(--on); border-color: var(--accent); font-weight: 700; cursor: pointer; }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 1px; }
+  #status { min-height: 28px; margin: 12px 0; color: var(--muted); } #status.error { color: var(--danger); font-weight: 700; }
+  .tables { display: grid; gap: 16px; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); align-items: start; }
+  table { width: 100%; border-collapse: collapse; background: var(--card); border: 1px solid var(--line); font-size: 14px; }
+  th, td { text-align: right; padding: 6px 10px; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; } th { color: var(--muted); font-weight: 400; }
+  details { background: var(--card); border: 1px solid var(--line); border-radius: 12px; margin: 0 0 8px; padding: 10px 14px; }
+  summary { cursor: pointer; overflow-wrap: anywhere; } summary small { color: var(--muted); display: block; }
+  .bad { color: var(--danger); } .text { white-space: pre-wrap; overflow-wrap: anywhere; margin: 4px 0 12px; } h3 { font-size: 14px; color: var(--muted); margin: 12px 0 0; } ol { margin: 4px 0; padding-inline-start: 24px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>سؤال‌های دانش‌آموزها</h1>
+  <form id="form">
+    <label>کلید داخلی (INTERNAL_KEY) <input id="key" type="password" autocomplete="off" required></label>
+    <label>فقط این دانش‌آموز <input id="user" placeholder="همه"></label>
+    <button>نشان بده</button>
+  </form>
+  <div id="status" role="status" aria-live="polite">سؤال‌ها ۳۰ روز می‌مانند و بعد پاک می‌شوند.</div>
+  <section id="out"></section>
+</main>
+<script>
+// Everything below is put in the page as text, never as HTML: the questions are written by strangers.
+const $ = (id) => document.getElementById(id);
+const fa = (n, digits = 0) => Number(n).toLocaleString("fa-IR", { maximumFractionDigits: digits });
+const CASES = { in_book: "جواب از کتاب", prerequisite: "جواب از کتاب، با توضیح بیرون از کتاب", not_in_book: "در کتاب پیدا نشد", clarify: "سلام، تشکر یا پرسیدن منظور", off_topic: "بی‌ربط به درس" };
+const TOOLS = { search_book: "جست‌وجو", ask_student: "پیام به دانش‌آموز", off_topic: "رد کردن سؤال بی‌ربط" };
+function el(tag, text = "", ...children) { const e = document.createElement(tag); e.textContent = text; e.append(...children); return e; }
+function result(q) { return q.status === 200 ? CASES[q.kind] : q.status === 499 ? "دانش‌آموز پیش از جواب رفت" : q.status ? `خطا (${q.status})` : "هنوز تمام نشده"; }
+
+function table(title, rows, key) {
+  const sums = new Map();
+  for (const r of rows) { const s = sums.get(r[key]) || { n: 0, d: 0 }; s.n += r.questions; s.d += r.dollars; sums.set(r[key], s); }
+  const body = [...sums].sort((a, b) => b[1].d - a[1].d).map(([name, s]) => el("tr", "", el("td", name ?? "بدون شناسه"), el("td", fa(s.n)), el("td", fa(s.d, 3))));
+  return el("table", "", el("tr", "", el("th", title), el("th", "سؤال"), el("th", "خرج (دلار، تقریبی)")), ...body);
+}
+
+function question(q) {
+  // each part on its own (bdi): a Latin id would otherwise pull the Persian words around it out of order
+  const facts = [new Date(q.at).toLocaleString("fa-IR", { timeZone: "Asia/Tehran", dateStyle: "short", timeStyle: "short" }), q.user_id ?? "بدون شناسه", q.book_id, q.ms ? `${fa(q.ms / 1000)} ثانیه` : "", result(q)].filter(Boolean);
+  const small = el("small", "", ...facts.flatMap((fact, i) => (i ? [" · ", el("bdi", fact)] : [el("bdi", fact)])));
+  if (q.status && ![200, 499].includes(q.status)) small.className = "bad";
+  const box = el("details", "", el("summary", q.question, small));
+  const part = (title, ...inside) => box.append(el("h3", title), ...inside);
+  const p = q.path || { queries: [], sources: [], steps: [] };
+  const answer = el("div", q.answer || "—"); answer.className = "text";
+  part("جواب", answer);
+  part("ایجنت دنبال چه گشت", el("div", p.queries.join(" ، ") || "—"));
+  const pages = (s) => `صفحه ${s.pages[0] === s.pages.at(-1) ? fa(s.pages[0]) : `${fa(s.pages[0])} تا ${fa(s.pages.at(-1))}`}: ${s.path.join(" › ")}`;
+  const used = p.sources.filter((s) => s.cited), rest = p.sources.filter((s) => !s.cited);
+  part("از کجای کتاب جواب داد", el("ol", "", ...used.map((s) => el("li", pages(s)))));
+  if (rest.length) box.append(el("details", "", el("summary", `${fa(rest.length)} تکه‌ی دیگر که پیدا شد ولی استفاده نشد`), el("ol", "", ...rest.map((s) => el("li", pages(s))))));
+  part("قدم‌ها", el("ol", "", ...p.steps.map((s) => el("li", `${s.tools.map((t) => TOOLS[t] || t).join(" و ") || "نوشتن جواب"}: ${fa(s.ms / 1000, 1)} ثانیه، ${fa(s.in)} توکن خواند و ${fa(s.out)} توکن نوشت`))));
+  box.append(el("small", `trace_id: ${q.trace_id}`));
+  return box;
+}
+
+$("form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const status = $("status"), out = $("out");
+  status.className = ""; status.textContent = "در حال خواندن…";
+  const get = async (path) => {
+    const response = await fetch(path, { headers: { "X-Internal-Key": $("key").value } });
+    if (!response.ok) throw new Error(response.status === 401 ? "کلید درست نیست." : `خطا: ${response.status}`);
+    return response.json();
+  };
+  try {
+    const user = $("user").value.trim();
+    const [questions, usage] = await Promise.all([get("/v1/questions?limit=100" + (user ? "&user_id=" + encodeURIComponent(user) : "")), get("/v1/usage")]);
+    const rows = user ? usage.filter((r) => r.user_id === user) : usage;
+    const tables = el("div", "", table("دانش‌آموز", rows, "user_id"), table("کتاب", rows, "book_id")); tables.className = "tables";
+    out.replaceChildren(el("h2", "خرج ۳۰ روز اخیر"), tables, el("h2", "آخرین سؤال‌ها"), ...questions.map(question));
+    status.textContent = questions.length ? `${fa(questions.length)} سؤال آخر. روی هر کدام بزنید تا مسیرش را ببینید.` : "هنوز سؤالی نیست.";
+  } catch (error) {
+    out.replaceChildren(); status.className = "error"; status.textContent = error.message;
+  }
+});
+</script>
+</body>
+</html>

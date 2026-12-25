@@ -12,6 +12,7 @@ import pytest
 import app.dev_ui.server as ui
 from app.agent.llm import Reply, ToolCall
 from app.search.sqlite_bm25 import SqliteBM25
+from tests.agent.test_agent import search_call, streaming
 from tests.search.helpers import MARKDOWN, make_book
 
 
@@ -116,7 +117,7 @@ def ask_server(tmp_path):
     engine = SqliteBM25(tmp_path / "lumen.db")
     engine.load_book(make_book(tmp_path))
 
-    def factory():
+    def factory(stream=False):
         if isinstance(llm[0], Exception):
             raise llm[0]
         return llm[0]
@@ -128,10 +129,18 @@ def ask_server(tmp_path):
     httpd.server_close()
 
 
+def get_answer(base, **params):
+    status, headers, body = get(base, "/api/ask", ASK, **params)
+    assert "application/x-ndjson" in headers["Content-Type"]
+    return status, [json.loads(line) for line in body.decode("utf-8").splitlines()]
+
+
 def test_ask_gives_the_answer_with_its_sources_and_pages(ask_server):
     base, llm = ask_server
     llm[0] = fake_llm(Reply("", [ToolCall("1", "search_book", {"query": "حلزون"})]), Reply("حلزون پیام صدا را می‌فرستد [1]."))
-    status, data = get_json(base, "/api/ask", ASK, book="b1", q="حلزون چیست؟")
+    status, events = get_answer(base, book="b1", q="حلزون چیست؟")
+    data = events[-1]["done"]
+    assert [e["stage"] for e in events if "stage" in e] == ["thinking", "searching"]
     assert status == 200 and data["found"] and data["queries"] == ["حلزون"]
     assert data["answer"].endswith("[1].") and [s["number"] for s in data["sources"]] == [1]
     assert data["sources"][0]["pages"] == [6] and "حلزون" in data["sources"][0]["text"]
@@ -140,7 +149,8 @@ def test_ask_gives_the_answer_with_its_sources_and_pages(ask_server):
 def test_ask_says_when_the_book_has_no_answer(ask_server):
     base, llm = ask_server
     llm[0] = fake_llm(Reply("", [ToolCall("1", "search_book", {"query": "هیچی"})]), Reply("این موضوع در این کتاب پیدا نشد."))
-    status, data = get_json(base, "/api/ask", ASK, book="b1", q="چیزی")
+    status, events = get_answer(base, book="b1", q="چیزی")
+    data = events[-1]["done"]
     assert status == 200 and data["found"] is False and data["sources"] == []
 
 
@@ -160,6 +170,15 @@ def test_ask_without_llm_settings_is_503_and_a_failing_llm_is_502_without_the_ke
     llm[0] = ConnectionError("failed with key sk-secret at the server")
     status, data = get_json(base, "/api/ask", ASK, book="b1", q="پیام")
     assert status == 502 and "sk-secret" not in data["error"] and "ConnectionError" in data["error"]
+
+
+def test_ask_writes_the_answer_piece_by_piece_and_tells_when_the_llm_breaks_off(ask_server):
+    base, llm = ask_server
+    llm[0] = streaming(search_call("حلزون"), Reply("حلزون پیام صدا را می‌فرستد [1]. تمام."))
+    events = get_answer(base, book="b1", q="حلزون چیست؟")[1]
+    assert "".join(e.get("text", "") for e in events) == events[-1]["done"]["answer"] and sum("text" in e for e in events) > 3
+    llm[0] = streaming(search_call("حلزون"))  # nothing left for the second call
+    assert "error" in get_answer(base, book="b1", q="حلزون چیست؟")[1][-1]
 
 
 def test_the_page_has_the_ask_button_and_the_answer_with_source_links():

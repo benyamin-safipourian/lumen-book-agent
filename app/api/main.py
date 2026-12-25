@@ -1,12 +1,15 @@
 """The API of the agent (D26, section 5.4): chat, ingest of a book, deleting a book, health.
 
     POST   /v1/chat                       question and answer
+    POST   /v1/chat/stream                the same, while it is written (Server-Sent Events, D84)
+    GET    /v1/questions, /v1/usage       the last questions with their path, and what they cost (D85)
+    GET    /admin                         a page for these two; it asks for the key
     POST   /v1/books/{book_id}/ingest     a PDF file or the URL of one -> {job_id}; queued, app.worker does it (D70)
     GET    /v1/ingest-jobs/{job_id}       {status: queued|processing|done|failed, pages, error?}
     DELETE /v1/books/{book_id}            removes the book from the index and from the disk
     GET    /health
 
-All but /health need the header X-Internal-Key (the backend of the platform calls us, D18).
+All but /health and the empty page /admin need the header X-Internal-Key (the backend of the platform calls us, D18).
 Run:  INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100 [--workers N]
 Many worker processes are fine: chat is threads waiting for the LLM. The books are read by a separate program,
 `python -m app.worker` (D70), which takes the jobs from the queue in SQLite (data/jobs.db).
@@ -18,21 +21,27 @@ import json
 import logging
 import os
 import shutil
+import sqlite3
 import time
 import uuid
+from contextlib import closing
+from itertools import chain
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated, Iterator, Literal
 from urllib.parse import urlparse
 
-from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Response, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, HTTPException, Query, Response, UploadFile
 from fastapi import Path as PathParam
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints
 
-from app.agent.agent import NOT_FOUND, Answer, answer
+from app.agent.agent import NOT_FOUND, Answer, Event, Source, answer_events
 from app.agent.config import read_env_file
-from app.agent.llm import LLM, clean_error, openai_llm
+from app.agent.llm import clean_error, openai_llm
 from app.api.ingest import CHUNK, UPLOADS, write_pdf
 from app.api.jobs import AlreadyActive, JobStore
+from app.api.questions import QuestionStore, TooMany
 from app.ingest import chunker
 from app.ingest.book_format import BOOK_ID_PATTERN
 from app.search import BookNotLoaded, SearchBackend, open_search
@@ -40,6 +49,8 @@ from app.search import BookNotLoaded, SearchBackend, open_search
 log = logging.getLogger("lumen.api")
 PERSIAN_DIGITS = str.maketrans("0123456789", "۰۱۲۳۴۵۶۷۸۹")
 SNIPPET = 150
+TOO_MANY = "امروز به سقف {n} سؤال رسیدی. از ساعت ۱۲ شب دوباره می\u200cتوانی بپرسی."
+ADMIN_PAGE = Path(__file__).with_name("admin.html")
 BookId = Annotated[str, PathParam(pattern=BOOK_ID_PATTERN, max_length=100)]
 
 
@@ -58,6 +69,8 @@ class ChatRequest(BaseModel):
     question: Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=2000)]
     history: list[Message] = Field(default_factory=list, max_length=20)
     reader: Reader | None = None
+    # who asks, for the daily limit and the costs: any fixed id, not a name; without it there is no limit
+    user_id: Annotated[str, StringConstraints(min_length=1, max_length=100)] | None = None
 
 
 class Citation(BaseModel):
@@ -87,26 +100,51 @@ def _pages(pages: list[int]) -> str:
     return first if first == last else f"{first}–{last}"
 
 
+def _with_pages(text: str, sources: list[Source]) -> str:
+    for s in sources:
+        text = text.replace(f"[{s.number}]", f"[ص {_pages(s.hit.pages)}]")
+    return text
+
+
+def _sse(event: str, data: dict) -> str:
+    return f"event: {event}\ndata: {json.dumps(data, ensure_ascii=False)}\n\n"
+
+
+class EventStream(StreamingResponse):
+    """Server-Sent Events that close `events` as soon as the student is gone. Left to the garbage collector, that came
+    up to half a minute later, and the LLM went on writing (and costing) until then."""
+
+    def __init__(self, lines: Iterator[str], events: Iterator[Event]):
+        # X-Accel-Buffering: nginx would keep the pieces and send them all at the end
+        super().__init__(lines, media_type="text/event-stream", headers={"Cache-Control": "no-store", "X-Accel-Buffering": "no"})
+        self.events = events
+
+    async def __call__(self, scope, receive, send) -> None:
+        try:
+            await super().__call__(scope, receive, send)
+        finally:
+            await run_in_threadpool(self.events.close)
+
+
 def to_response(result: Answer, trace_id: str) -> ChatResponse:
     """[1] in the answer becomes [ص ۵۲]. An answer that cites nothing of the book is not shown (it may be invented)."""
     if result.case in ("clarify", "off_topic"):  # nothing of the book in them, so nothing to cite
         return ChatResponse(answer_md=result.text, citations=[], case=result.case, trace_id=trace_id)
     if not result.found:
         return ChatResponse(answer_md=NOT_FOUND, citations=[], case="not_in_book", trace_id=trace_id)
-    text = result.text
-    for s in result.sources:
-        text = text.replace(f"[{s.number}]", f"[ص {_pages(s.hit.pages)}]")
     citations = [Citation(page=s.hit.pages[0], snippet=s.hit.core[:SNIPPET]) for s in result.sources]
-    return ChatResponse(answer_md=text, citations=citations, case=result.case, trace_id=trace_id)
+    return ChatResponse(answer_md=_with_pages(result.text, result.sources), citations=citations, case=result.case, trace_id=trace_id)
 
 
 def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, internal_key: str | None = None,
-               jobs: JobStore | None = None) -> FastAPI:
+               jobs: JobStore | None = None, questions: QuestionStore | None = None) -> FastAPI:
     if not log.handlers and not logging.getLogger().handlers:
         logging.basicConfig(level=logging.INFO, format="%(message)s")  # one JSON object per line
     engine = engine or open_search()
     expected = internal_key if internal_key is not None else os.environ.get("INTERNAL_KEY") or read_env_file().get("INTERNAL_KEY")
     jobs = jobs or JobStore(Path(os.environ.get("JOBS_DB", "data/jobs.db")))
+    settings = {**read_env_file(), **os.environ}
+    questions = questions or QuestionStore(Path(settings.get("QUESTIONS_DB", "data/questions.db")), int(settings.get("MAX_QUESTIONS_PER_DAY") or 30))
     app = FastAPI(title="lumen-book-agent", version="0.1.0")
 
     def check_key(x_internal_key: Annotated[str | None, Header()] = None) -> None:
@@ -120,31 +158,103 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
         # queued_jobs that only grow mean no `python -m app.worker` is running
         return {"status": "ok", "books": len(engine.books()) if _indexed(engine) else 0, "queued_jobs": jobs.waiting()}
 
-    @app.post("/v1/chat", response_model=ChatResponse, dependencies=[Depends(check_key)])
-    def chat(req: ChatRequest) -> ChatResponse:
-        trace_id = uuid.uuid4().hex[:12]
-        started = time.perf_counter()
+    def respond(req: ChatRequest, stream: bool = False) -> Iterator[Event]:
+        """The events of one question for the outside; the last one is ("done", ChatResponse). Every failure is an HTTPException.
+        However it ends, the question is noted and logged once."""
+        trace_id, started = uuid.uuid4().hex[:12], time.perf_counter()
         question = req.question
         if req.reader and req.reader.selected_text:
             question += f"\n\nمتن انتخاب\u200cشده\u200cی دانش\u200cآموز در کتاب: «{req.reader.selected_text}»"
-        status, case, searches, steps = 200, None, 0, []
+        status, response = 499, None  # 499: the student left before the answer was ready
+        queries, sources, steps, cited = [], [], [], set()
         try:
-            result = answer(question, req.book_id, engine, llm_factory(), [m.model_dump() for m in req.history])
+            questions.start(trace_id, req.user_id, req.book_id, question)
+            llm = llm_factory(stream=True) if stream else llm_factory()
+            with closing(answer_events(question, req.book_id, engine, llm, [m.model_dump() for m in req.history])) as events:
+                for kind, value in events:
+                    if kind == "step":
+                        steps.append(value)
+                    elif kind == "sources":
+                        sources = value
+                    elif kind == "text":
+                        yield "text", _with_pages(value, sources)
+                    elif kind == "stage":
+                        queries += value.get("queries", [])
+                        yield "stage", value
+                    else:  # the answer
+                        response, cited = to_response(value, trace_id), {s.number for s in value.sources}
+                        status = 200
+                        yield "done", response
+        except TooMany as error:
+            status = 429
+            raise HTTPException(429, TOO_MANY.format(n=str(questions.per_day).translate(PERSIAN_DIGITS))) from error
         except BookNotLoaded as error:
-            status, detail = 404, str(error)
+            status = 404
+            raise HTTPException(404, str(error)) from error
         except RuntimeError as error:  # the settings of the LLM are missing
-            status, detail = 503, str(error)
+            status = 503
+            raise HTTPException(503, str(error)) from error
         except Exception as error:  # the LLM did not answer
-            status, detail = 502, clean_error(error)
-        else:
-            response = to_response(result, trace_id)
-            case, searches, steps = response.case, len(result.queries), result.steps
-        # the question itself is not logged: it belongs to the student
-        log.info(json.dumps({"trace_id": trace_id, "book_id": req.book_id, "status": status, "case": case,
-                             "searches": searches, "ms": round(1000 * (time.perf_counter() - started)), "steps": steps}))
-        if status != 200:
-            raise HTTPException(status, detail)
-        return response
+            status = 502
+            raise HTTPException(502, clean_error(error)) from error
+        finally:
+            ms, case = round(1000 * (time.perf_counter() - started)), response and response.case
+            path = {"queries": queries, "steps": steps,
+                    "sources": [{"pages": s.hit.pages, "path": s.hit.path, "cited": s.number in cited} for s in sources]}
+            try:
+                questions.finish(trace_id, status, case, ms, response and response.answer_md, path)
+            except sqlite3.Error as error:  # the student has the answer; only the note about it is lost
+                log.warning(json.dumps({"trace_id": trace_id, "questions": type(error).__name__}))
+            # the question itself is not logged: it belongs to the student
+            log.info(json.dumps({"trace_id": trace_id, "book_id": req.book_id, "status": status, "case": case,
+                                 "searches": len(queries), "ms": ms, "steps": steps}))
+
+    @app.post("/v1/chat", response_model=ChatResponse, dependencies=[Depends(check_key)])
+    def chat(req: ChatRequest) -> ChatResponse:
+        for _, value in respond(req):
+            pass
+        return value
+
+    @app.post("/v1/chat/stream", dependencies=[Depends(check_key)], response_class=StreamingResponse)
+    def chat_stream(req: ChatRequest) -> StreamingResponse:
+        """The same question as /v1/chat, answered while it is written (Server-Sent Events, D84):
+
+        * `stage` `{"stage": "thinking" | "searching" | "writing", "queries"?: [...]}`: what the agent does now. Clear the text shown so far.
+        * `text` `{"text": "..."}`: add it to the text shown so far.
+        * `done`: exactly the answer of /v1/chat. Show its `answer_md` instead of the text shown so far.
+        * `error` `{"status": 502, "detail": "..."}`: it broke off. Refusals before the start (401, 404, 422, 429, 503) are plain HTTP errors.
+
+        Closing the connection stops the agent."""
+        events = respond(req, stream=True)
+        first = next(events)  # what can be refused is refused here, with its own status
+
+        def lines() -> Iterator[str]:
+            try:
+                for name, value in chain([first], events):
+                    if name == "text" and not value:
+                        yield ": \n\n"  # a comment while the model thinks: the connection stays open, and we notice who left
+                    else:
+                        yield _sse(name, {"text": value} if name == "text" else value.model_dump() if name == "done" else value)
+            except HTTPException as error:
+                yield _sse("error", {"status": error.status_code, "detail": error.detail})
+
+        return EventStream(lines(), events)
+
+    @app.get("/v1/questions", dependencies=[Depends(check_key)])
+    def latest_questions(limit: Annotated[int, Query(ge=1, le=200)] = 50, user_id: str | None = None, trace_id: str | None = None) -> list[dict]:
+        """The last questions with the path of each one: searches, sources, steps (D85)."""
+        return questions.latest(limit, user_id, trace_id)
+
+    @app.get("/v1/usage", dependencies=[Depends(check_key)])
+    def usage() -> list[dict]:
+        """Questions, tokens and about how many dollars, for each user and book, in the last 30 days."""
+        return questions.usage()
+
+    @app.get("/admin", include_in_schema=False)
+    def admin() -> HTMLResponse:
+        """The page of the owner. It holds no data: it asks for the key and reads the two endpoints above."""
+        return HTMLResponse(ADMIN_PAGE.read_text(encoding="utf-8"), headers={"Content-Security-Policy":
+            "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'"})
 
     @app.post("/v1/books/{book_id}/ingest", status_code=202, response_model=IngestResponse, dependencies=[Depends(check_key)])
     def ingest(

@@ -1,11 +1,12 @@
 """The agent loop with a scripted LLM: no key, no network (D: pytest passes without an API key)."""
 
 import json
+from types import SimpleNamespace as NS
 
 import pytest
 
 from app.agent import agent as ag
-from app.agent.agent import NOT_FOUND, OFF_TOPIC, answer
+from app.agent.agent import NOT_FOUND, OFF_TOPIC, answer, answer_events
 from app.agent.config import LLMConfig, load_config
 from app.agent import llm as adapter
 from app.agent.llm import Reply, ToolCall, openai_llm
@@ -214,8 +215,6 @@ def test_an_unknown_book_costs_no_llm_call():
 
 def fake_client(monkeypatch, message, *errors):
     """Replace openai.OpenAI by a client that returns `message` (after the errors) and remembers how it was made and asked."""
-    from types import SimpleNamespace as NS
-
     seen = {"tries": 0}
     errors = list(errors)
     adapter._client.cache_clear()
@@ -238,8 +237,6 @@ def fake_client(monkeypatch, message, *errors):
 
 
 def tool(arguments, id="t1", name="search_book"):
-    from types import SimpleNamespace as NS
-
     return NS(id=id, function=NS(name=name, arguments=arguments))
 
 
@@ -247,8 +244,6 @@ CONFIG = LLMConfig(model="m1", api_base="https://x/v1", api_key="k")
 
 
 def test_adapter_reads_a_normal_reply_in_the_time_it_is_given_and_sends_no_tools_key(monkeypatch):
-    from types import SimpleNamespace as NS
-
     seen = fake_client(monkeypatch, NS(content="سلام", tool_calls=None))
     reply = openai_llm(CONFIG)([{"role": "user", "content": "x"}], None, 40)
     assert reply == Reply("سلام", [], 7, 3)
@@ -257,8 +252,6 @@ def test_adapter_reads_a_normal_reply_in_the_time_it_is_given_and_sends_no_tools
 
 
 def test_adapter_sends_a_failed_call_once_more_but_not_one_that_ran_out_of_time(monkeypatch):
-    from types import SimpleNamespace as NS
-
     from openai import APIConnectionError, APITimeoutError
 
     seen = fake_client(monkeypatch, NS(content="سلام", tool_calls=None), APIConnectionError(request=None))
@@ -270,8 +263,6 @@ def test_adapter_sends_a_failed_call_once_more_but_not_one_that_ran_out_of_time(
 
 
 def test_all_calls_share_one_connection(monkeypatch):
-    from types import SimpleNamespace as NS
-
     fake_client(monkeypatch, NS(content="سلام", tool_calls=None))
     openai_llm(CONFIG)([], None)
     first = adapter._client(CONFIG.api_base, CONFIG.api_key)
@@ -280,8 +271,6 @@ def test_all_calls_share_one_connection(monkeypatch):
 
 
 def test_adapter_reads_tool_calls_and_survives_bad_arguments(monkeypatch):
-    from types import SimpleNamespace as NS
-
     message = NS(content=None, tool_calls=[tool('{"query": "سازش"}'), tool("{not json", "t2"), tool("[1, 2]", "t3"), tool(None, "t4")])
     seen = fake_client(monkeypatch, message)
     reply = openai_llm(CONFIG)([], ag.TOOLS)
@@ -289,3 +278,114 @@ def test_adapter_reads_tool_calls_and_survives_bad_arguments(monkeypatch):
     assert reply.content == ""
     assert reply.tool_calls == [ToolCall("t1", "search_book", {"query": "سازش"}), ToolCall("t2", "search_book", {}),
                                 ToolCall("t3", "search_book", {}), ToolCall("t4", "search_book", {})]
+
+
+# --- told while it happens (D84) -------------------------------------------------------------------
+
+
+def streaming(*replies, closed=None):
+    """An LLM that writes each reply letter by letter, after a moment of thinking; `closed` gets a mark for every call that ended."""
+    queue = list(replies)
+
+    def llm(messages, tools, timeout):
+        reply = queue.pop(0)
+        try:
+            yield ""
+            yield from reply.content
+            yield reply
+        finally:
+            if closed is not None:
+                closed.append(reply)
+
+    return llm
+
+
+def test_the_events_of_an_answer_come_in_order_and_end_with_the_same_answer():
+    replies = search_call("سازش گیرنده"), Reply("پیام کم می\u200cشود [1]. همین.")
+    events = list(answer_events("سازش؟", "b", Engine(), streaming(*replies)))
+    assert [v for k, v in events if k == "stage"] == [
+        {"stage": "thinking"}, {"stage": "searching", "queries": ["سازش گیرنده"]}, {"stage": "writing"}]
+    text = [v for k, v in events if k == "text" and v]
+    assert text[0] == "پیام کم می\u200cشود [1]" and "".join(text) == "پیام کم می\u200cشود [1]. همین."
+    kind, result = events[-1]
+    same = answer("سازش؟", "b", Engine(), scripted(*replies))
+    assert kind == "answer" and (result.text, result.sources, result.queries, result.case) == (same.text, same.sources, same.queries, same.case)
+    assert [k for k, _ in events if k in ("step", "sources")] == ["step", "sources", "step"]
+
+
+@pytest.mark.parametrize("text", ["یک جواب از خودم، بدون منبع.", "منبع ساختگی [9].", "نیمه [1"])
+def test_text_without_a_real_citation_is_never_shown(text):
+    events = list(answer_events("سازش؟", "b", Engine(), streaming(search_call("سازش"), Reply(text))))
+    assert not any(v for k, v in events if k == "text") and not events[-1][1].found
+
+
+def test_a_citation_is_never_shown_half_written():
+    llm = streaming(search_call("سازش"), Reply("یک [1] دو [2] سه."))
+    for piece in [v for k, v in answer_events("سازش؟", "b", Engine(), llm) if k == "text"]:
+        assert piece.count("[") == piece.count("]")
+
+
+def test_closing_the_events_stops_the_llm():
+    closed = []
+    events = answer_events("سازش؟", "b", Engine(), streaming(search_call("سازش"), Reply("پیام [1] " + "ا" * 500), closed=closed))
+    for kind, value in events:
+        if kind == "text" and value:
+            break
+    assert len(closed) == 1  # the first call is over, the second is still writing
+    events.close()
+    assert len(closed) == 2
+
+
+def stream_client(monkeypatch, chunks):
+    """openai.OpenAI that streams `chunks`; `seen["closed"]` tells that the connection was closed."""
+    seen = {}
+    adapter._client.cache_clear()
+
+    class Stream:
+        def __enter__(self):
+            return iter(chunks)
+
+        def __exit__(self, *error):
+            seen["closed"] = True
+
+    class Client:
+        def __init__(self, **kwargs):
+            create = lambda **request: seen.update(request=request) or Stream()  # noqa: E731
+            self.chat = NS(completions=NS(create=create))
+
+    monkeypatch.setattr("openai.OpenAI", Client)
+    return seen
+
+
+def chunk(content=None, calls=None, finish=None, usage=None):
+    return NS(usage=usage, choices=[NS(finish_reason=finish, delta=NS(content=content, tool_calls=calls))])
+
+
+def part(index, id=None, name=None, arguments=None):
+    return NS(index=index, id=id, function=NS(name=name, arguments=arguments))
+
+
+END = NS(usage=NS(prompt_tokens=7, completion_tokens=3), choices=[])
+
+
+def test_the_streaming_adapter_gives_the_pieces_and_then_the_whole_reply(monkeypatch):
+    seen = stream_client(monkeypatch, [chunk(), chunk("سلا"), chunk("م", finish="stop"), END])
+    assert list(openai_llm(CONFIG, stream=True)([], None, 40)) == ["", "سلا", "م", "", Reply("سلام", [], 7, 3)]
+    assert seen["request"]["stream"] and seen["request"]["temperature"] == 0 and "tools" not in seen["request"] and seen["closed"]
+
+
+def test_the_streaming_adapter_puts_the_parts_of_two_tool_calls_together(monkeypatch):
+    stream_client(monkeypatch, [chunk(calls=[part(0, "a", "search_book", '{"que')]), chunk(calls=[part(1, "b", "search_book", '{"query": "دو"}')]),
+                                chunk(calls=[part(0, arguments='ry": "یک"}')], finish="tool_calls"), END])
+    *_, reply = openai_llm(CONFIG, stream=True)([], ag.TOOLS, 40)
+    assert reply.tool_calls == [ToolCall("a", "search_book", {"query": "یک"}), ToolCall("b", "search_book", {"query": "دو"})]
+
+
+def test_a_stream_that_breaks_off_or_takes_too_long_is_an_error_not_half_an_answer(monkeypatch):
+    stream_client(monkeypatch, [chunk("نصف جواب")])
+    with pytest.raises(ConnectionError):
+        list(openai_llm(CONFIG, stream=True)([], None, 40))
+    seen = stream_client(monkeypatch, [chunk("آهسته"), chunk("تر", finish="stop"), END])
+    with pytest.raises(TimeoutError):
+        list(openai_llm(CONFIG, stream=True)([], None, -1))
+    assert seen["closed"]
