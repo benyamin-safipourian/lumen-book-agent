@@ -72,7 +72,15 @@ uv run python scripts/setup.py     # read -> book.md -> chunks -> search databas
 uv run pytest
 ```
 
-**With Docker** (D71): put a `.env` next to `docker-compose.yml` (copy `.env.example`; `INTERNAL_KEY` must not be empty, `chmod 600 .env`). It is never in the image: compose hands it to the containers when they start.
+**With Docker** (D71, D74): it needs two secrets, `GENERAL_API_KEY` (the LLM) and `INTERNAL_KEY` (what the platform's backend sends us). They are never in the image or in git. `base_url` and `DEEPSEEK_MODEL` have defaults in `docker-compose.yml`.
+
+- On a laptop: a `.env` next to `docker-compose.yml` (copy `.env.example`); compose reads it by itself. A `base_url` in it wins over the default.
+- On a server, no file: type them once as variables of the shell. Docker keeps them for the containers, also after a reboot; they are needed again only for the next `docker compose` command in a new shell.
+
+```bash
+read -rs GENERAL_API_KEY && export GENERAL_API_KEY     # paste the key, press Enter: it is not shown, nor kept in the history
+read -rs INTERNAL_KEY && export INTERNAL_KEY
+```
 
 ```bash
 docker compose up -d --build       # api on port 8100, the worker, qdrant, embed; downloads about 2.5 GB the first time
@@ -124,7 +132,7 @@ Evaluation (D72): the questions in `eval/questions.jsonl` are fixed; each names 
 ```bash
 uv run python -m eval.run_eval                              # search scores, a few seconds, no LLM
 uv run python -m eval.run_eval --compare bm25-baseline      # after a change: before and after, and which questions moved
-uv run python -m eval.run_eval --agent --save NAME          # also ask the agent (LLM of .env, about 30 s a question)
+uv run python -m eval.run_eval --agent --save NAME          # also ask the agent (LLM of .env, a few minutes)
 ```
 
 Review scripts (output goes to `data/review/`):

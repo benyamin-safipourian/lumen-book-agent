@@ -1,9 +1,11 @@
 """The agent of version 0: a question about one book, a search tool, an answer with pages.
 
-The model gets one tool, search_book(query). It may search up to MAX_SEARCHES times
+The model gets two tools. search_book(query): it may search up to MAX_SEARCHES times
 (with other words when the first results are weak), then it answers from the sources
 only and cites them as [1], [2]. The pages of the citations come from the search
-results, never from the model.
+results, never from the model. ask_student(question): for a question that is too vague
+to search for; it ends the turn, and the student's reply comes back as a new question
+with the history.
 """
 
 import json
@@ -35,6 +37,17 @@ TOOLS = [{
             "required": ["query"],
         },
     },
+}, {
+    "type": "function",
+    "function": {
+        "name": "ask_student",
+        "description": "وقتی معلوم نیست سؤال درباره\u200cی چیست، از دانش\u200cآموز می\u200cپرسد منظورش کدام مطلب است.",
+        "parameters": {
+            "type": "object",
+            "properties": {"question": {"type": "string", "description": "یک سؤال کوتاه فارسی از دانش\u200cآموز، بدون هیچ توضیح درسی"}},
+            "required": ["question"],
+        },
+    },
 }]
 
 
@@ -50,6 +63,7 @@ class Answer:
     sources: list[Source] = field(default_factory=list)  # the ones the answer cites, in order of citation
     queries: list[str] = field(default_factory=list)  # what the model searched for
     found: bool = True  # True only when the answer cites sources of the book; False for "not in the book"
+    clarify: bool = False  # the text is a question to the student, not an answer (case 5); found is False
 
 
 def _pages(hit: Hit) -> str:
@@ -79,11 +93,15 @@ def answer(question: str, book_id: str, engine: SearchBackend, llm: LLM, history
     for _ in range(MAX_SEARCHES + 3):  # a model that keeps asking for tools must still end
         can_search = len(queries) < MAX_SEARCHES
         reply: Reply = llm(messages, TOOLS if can_search else None)
+        for call in reply.tool_calls:
+            text = str(call.arguments.get("question", "")).strip()
+            if call.name == "ask_student" and text:
+                return Answer(text=text, queries=queries, found=False, clarify=True)
         if not reply.tool_calls:
             if not queries and not nudged:  # it answered without looking in the book
                 nudged = True
                 messages += [{"role": "assistant", "content": reply.content},
-                             {"role": "user", "content": "اول با search_book در کتاب جست\u200cوجو کن."}]
+                             {"role": "user", "content": "اول با search_book در کتاب جست\u200cوجو کن؛ یا اگر سؤال مبهم است، با ask_student بپرس."}]
                 continue
             return _finish(reply.content, numbered, queries, grounded=bool(queries))
         messages.append({
@@ -95,7 +113,7 @@ def answer(question: str, book_id: str, engine: SearchBackend, llm: LLM, history
         for call in reply.tool_calls:
             query = str(call.arguments.get("query", "")).strip()
             if call.name != "search_book" or not query:
-                result = "جست\u200cوجو انجام نشد: فقط search_book با یک query پر مجاز است."
+                result = "جست\u200cوجو انجام نشد: فقط search_book با یک query پر یا ask_student با یک question پر مجاز است."
             elif len(queries) >= MAX_SEARCHES:
                 result = "دیگر جست\u200cوجو مجاز نیست؛ با همین منبع\u200cها جواب بده."
             else:
@@ -118,5 +136,7 @@ def _finish(text: str, numbered: list[Source], queries: list[str], grounded: boo
     cited = []
     for n in dict.fromkeys(int(m) for m in re.findall(r"\[(\d+)\]", text)):
         cited += [s for s in numbered if s.number == n]
-    found = bool(text) and NOT_FOUND not in text and grounded and bool(cited)
+    # The model sometimes adds the "not found" sentence to a real answer (one half is in the book): that is still an answer.
+    says_something = bool(re.sub(r"\[\d+\]|[\s.]", "", text.replace(NOT_FOUND, "")))
+    found = says_something and grounded and bool(cited)
     return Answer(text=text or NOT_FOUND, sources=cited, queries=queries, found=found)

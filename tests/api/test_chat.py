@@ -78,6 +78,13 @@ def test_not_in_the_book_and_an_answer_without_a_citation_are_both_not_in_book(a
     assert data["case"] == "not_in_book" and "از خودم" not in data["answer_md"]  # an ungrounded answer is not shown
 
 
+def test_a_question_to_the_student_is_shown_as_the_case_clarify(api):
+    client, llm = api
+    llm[0] = scripted(Reply("", [ToolCall("a", "ask_student", {"question": "منظورت کدام جمله است؟"})]))
+    data = client.post("/v1/chat", json=BODY, headers=KEY).json()
+    assert data["case"] == "clarify" and data["answer_md"] == "منظورت کدام جمله است؟" and data["citations"] == []
+
+
 # --- who may ask ------------------------------------------------------------------
 
 

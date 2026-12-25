@@ -35,6 +35,9 @@ eval/results/*
 !eval/results/agent-baseline.json
 !eval/results/agent-baseline-grades.json
 !eval/results/hybrid-e5.json
+!eval/results/agent-hybrid.json
+!eval/results/agent-prompt2.json
+!eval/results/agent-clarify.json
 
 # Logs
 *.log

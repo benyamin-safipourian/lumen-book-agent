@@ -1,13 +1,13 @@
 # The agent on a server (D22, D71):  docker compose up -d --build
-# Needs a .env next to this file (INTERNAL_KEY, GENERAL_API_KEY, DEEPSEEK_MODEL, base_url); it is never in the image.
+# Needs two secrets, GENERAL_API_KEY and INTERNAL_KEY: from the variables of the shell that runs compose (a server,
+# no file needed) or from a .env next to this file (a laptop). Never write them here: this file is in git.
 # api and worker share ./data (the search database, the books, the queue of jobs): same machine only.
 # Hybrid search (D73): qdrant holds the vectors and embed makes them; both are servers, so the api
 # and the worker use them at the same time, and the model is in RAM once.
 
 x-agent: &agent
   image: lumen-book-agent
-  env_file: .env
-  environment:
+  environment: &settings
     SEARCH_BACKEND: hybrid
     QDRANT_URL: http://qdrant:6333
     EMBED_URL: http://embed:80
@@ -20,6 +20,13 @@ services:
   api:
     <<: *agent
     build: .  # the worker runs the same image
+    environment:  # only the api talks to the LLM and checks the key, so only it gets the secrets
+      <<: *settings
+      base_url: ${base_url:-https://api.gapgpt.ir/v1}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-gapgpt-deepseek-v4.1-flash}
+      # Missing: compose stops with this message, instead of starting an api that cannot answer.
+      GENERAL_API_KEY: ${GENERAL_API_KEY:?set it in the shell or in .env}
+      INTERNAL_KEY: ${INTERNAL_KEY:?set it in the shell or in .env}
     ports:
       - "8100:8100"
     mem_limit: 768m  # two processes of about 130 MB each, and room for the answers

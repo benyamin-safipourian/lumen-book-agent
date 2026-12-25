@@ -108,6 +108,23 @@ def test_an_empty_question_is_refused():
         answer("   ", "b", Engine(), scripted())
 
 
+def test_an_answer_that_also_says_not_found_is_kept_but_the_bare_sentence_with_a_number_is_not():
+    half = answer("چیزی", "b", Engine(), scripted(search_call("سازش"), Reply(f"کتاب این را می\u200cگوید [1]. درباره\u200cی بقیه: {NOT_FOUND}")))
+    assert half.found and [s.number for s in half.sources] == [1]
+    bare = answer("چیزی", "b", Engine(), scripted(search_call("سازش"), Reply(f"{NOT_FOUND} [1].")))
+    assert not bare.found
+
+
+def test_a_vague_question_is_answered_with_a_question_to_the_student():
+    def ask(text):
+        return Reply("", [ToolCall("a", "ask_student", {"question": text})])
+
+    result = answer("این یعنی چی؟", "b", Engine(), scripted(ask("منظورت کدام جمله است؟")))
+    assert result.clarify and not result.found and result.text == "منظورت کدام جمله است؟" and result.sources == []
+    empty = answer("این یعنی چی؟", "b", Engine(), scripted(ask(" "), search_call("سازش"), Reply("جواب [1].")))
+    assert not empty.clarify and empty.found  # an empty question is refused, the model goes on
+
+
 def test_the_system_prompt_names_the_not_found_sentence_and_the_limit():
     assert NOT_FOUND in ag.SYSTEM_PROMPT and str(ag.MAX_SEARCHES) in ag.SYSTEM_PROMPT
 

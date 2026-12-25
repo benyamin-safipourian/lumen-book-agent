@@ -11,7 +11,7 @@ Run:  INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8
 Many worker processes are fine: chat is threads waiting for the LLM. The books are read by a separate program,
 `python -m app.worker` (D70), which takes the jobs from the queue in SQLite (data/jobs.db).
 Swagger: /docs. The agent keeps no session: the backend sends `history` (D5).
-Not here yet: the cases prerequisite/off_topic/clarify (phase 5, the graph).
+Not here yet: the cases prerequisite/off_topic (phase 5, the graph).
 """
 
 import hmac
@@ -90,6 +90,8 @@ def _pages(pages: list[int]) -> str:
 
 def to_response(result: Answer, trace_id: str) -> ChatResponse:
     """[1] in the answer becomes [ص ۵۲]. An answer that cites nothing of the book is not shown (it may be invented)."""
+    if result.clarify:  # a question to the student: nothing of the book in it, so nothing to cite
+        return ChatResponse(answer_md=result.text, citations=[], case="clarify", trace_id=trace_id)
     if not result.found:
         return ChatResponse(answer_md=NOT_FOUND, citations=[], case="not_in_book", trace_id=trace_id)
     text = result.text

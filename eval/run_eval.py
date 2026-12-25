@@ -5,7 +5,7 @@ id, so the labels survive a new chunker. A chunk is right when its core contains
 tokens, the one pipeline of D62) and covers its page. Search scores need no LLM: Hit@6, MRR@10, Recall@6, nDCG@6.
 
     uv run python -m eval.run_eval                     # search only, a few seconds
-    uv run python -m eval.run_eval --agent             # also ask the agent (DeepSeek, about 30 s a question)
+    uv run python -m eval.run_eval --agent             # also ask the agent (the LLM of .env, a few minutes)
     uv run python -m eval.run_eval --save bm25-v0      # keep the result in eval/results/bm25-v0.json
     uv run python -m eval.run_eval --compare bm25-v0   # print the change against a saved result
 """
@@ -14,6 +14,8 @@ import argparse
 import json
 import math
 import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from app.analysis.pipeline import lexical_tokens
@@ -25,6 +27,7 @@ RESULTS = EVAL / "results"
 BOOKS = EVAL.parent / "data" / "books"
 K = 6
 MRR_DEPTH = 10
+AGENT_WORKERS = 8  # questions asked at the same time
 
 
 def load_questions(path: Path = QUESTIONS) -> list[dict]:
@@ -60,37 +63,53 @@ def search_scores(ranked: list[str], right: set[str]) -> dict:
 
 def run(questions: list[dict], agent: bool = False) -> dict:
     engine = open_search()
-    chunks = {}
-    rows = []
-    llm = None
+    chunks, right, rows = {}, {}, []
     for q in questions:
         row = {"id": q["id"], "case": q["case"]}
         if q.get("relevant"):
             if q["book"] not in chunks:
                 chunks[q["book"]] = json.loads((BOOKS / q["book"] / "chunks.json").read_text(encoding="utf-8"))["chunks"]
-            right = right_chunks(q, chunks[q["book"]])
+            right[q["id"]] = right_chunks(q, chunks[q["book"]])
             ranked = [h.chunk_id for h in engine.search(q["book"], q["question"], k=MRR_DEPTH)]
-            row.update(search_scores(ranked, right))
-        if agent:
-            from app.agent.agent import answer
-            from app.agent.llm import openai_llm
-            llm = llm or openai_llm()
-            result = answer(q["question"], q["book"], engine, llm)
+            row.update(search_scores(ranked, right[q["id"]]))
+        rows.append(row)
+    if agent:
+        from app.agent.agent import answer
+        from openai import APIConnectionError
+
+        from app.agent.llm import openai_llm
+        llm = openai_llm()
+
+        def ask(q: dict, row: dict) -> None:
+            for wait in (10, 30, 0):
+                try:
+                    result = answer(q["question"], q["book"], engine, llm)
+                    break
+                except APIConnectionError:
+                    print(f"{q['id']:>8}  no connection to the LLM", file=sys.stderr)
+                    time.sleep(wait)
+            else:  # an outage must not lose the answers of the other questions
+                row["error"] = "no connection to the LLM"
+                return
             row["answer"] = result.text
+            row["queries"] = result.queries  # what the agent searched for, in its own words
             row["cited"] = [{"chunk": s.hit.chunk_id, "pages": s.hit.pages} for s in result.sources]
             row["found"] = result.found
+            row["asked_ok"] = result.clarify == (q["case"] == 5)  # asks back when the question is vague, and only then
             if q.get("found") is not None:
                 row["found_ok"] = result.found == q["found"]
-            if q.get("relevant"):
-                row["cited_ok"] = any(s.hit.chunk_id in right for s in result.sources)
-        rows.append(row)
-        print(f"{q['id']:>8}  " + "  ".join(f"{k}={v}" for k, v in row.items() if k not in ("id", "answer", "cited")), file=sys.stderr)
+            if q["id"] in right:
+                row["cited_ok"] = any(s.hit.chunk_id in right[q["id"]] for s in result.sources)
+            print(f"{q['id']:>8}  " + "  ".join(f"{k}={row[k]}" for k in ("found", "found_ok", "cited_ok", "asked_ok") if k in row), file=sys.stderr)
+
+        with ThreadPoolExecutor(AGENT_WORKERS) as pool:  # the time goes to waiting for the LLM
+            list(pool.map(ask, questions, rows))
     return {"summary": summary(rows), "questions": rows}
 
 
 def summary(rows: list[dict]) -> dict:
     out = {}
-    for name in ("hit", "mrr", "recall", "ndcg", "found_ok", "cited_ok"):
+    for name in ("hit", "mrr", "recall", "ndcg", "found_ok", "cited_ok", "asked_ok"):
         values = [float(r[name]) for r in rows if name in r]
         if values:
             out[name] = {"mean": round(sum(values) / len(values), 3), "n": len(values)}
@@ -99,19 +118,25 @@ def summary(rows: list[dict]) -> dict:
 
 def show(result: dict, before: dict | None = None) -> None:
     names = {"hit": f"Hit@{K}", "mrr": f"MRR@{MRR_DEPTH}", "recall": f"Recall@{K}", "ndcg": f"nDCG@{K}",
-             "found_ok": "found / not found right", "cited_ok": "cited a right page"}
+             "found_ok": "found / not found right", "cited_ok": "cited a right page", "asked_ok": "asks only when vague"}
     for key, s in result["summary"].items():
         line = f"{names[key]:<24} {s['mean']:.3f}  (n={s['n']})"
         if before and key in before["summary"]:
             old = before["summary"][key]["mean"]
             line += f"   before {old:.3f}  {'+' if s['mean'] >= old else ''}{s['mean'] - old:.3f}"
         print(line)
+    missing = [r["id"] for r in result["questions"] if "error" in r]
+    if missing:
+        print(f"NOT COMPLETE, no answer for {len(missing)} questions (not in the scores): {', '.join(missing)}")
     if before:
         old = {r["id"]: r for r in before["questions"]}
         for r in result["questions"]:
             o = old.get(r["id"])
             if o and "mrr" in r and "mrr" in o and r["mrr"] != o["mrr"]:
                 print(f"  {r['id']}: rank {o['rank']} -> {r['rank']}")
+            for key in ("found_ok", "cited_ok", "asked_ok"):
+                if o and key in r and key in o and r[key] != o[key]:
+                    print(f"  {r['id']}: {names[key]} {o[key]} -> {r[key]}")
 
 
 def main() -> None:
