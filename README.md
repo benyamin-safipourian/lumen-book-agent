@@ -28,7 +28,8 @@ The phases and the acceptance gate of each phase are in section 7 of the design 
 ```
 SAMPLE/<book>.pdf
    |  app/ingest/pdf.py           Docling: blocks of each page in reading order (heading + level, paragraph,
-   |                              box, caption, header/footer, contents); Xpdf pdftotext: the text of each block;
+   |                              box, caption, header/footer, contents); Granite Docling V2: the formulas as
+   |                              LaTeX (formulas.py); Xpdf pdftotext: the text of each block;
    v                              small repairs (half-space, loose marks), then layer 1 (pipeline.clean)
 data/books/<book>/pages.json      clean text of each page
 data/books/<book>/book.md         text with # headings and <!-- page N | printed M --> markers
@@ -53,7 +54,7 @@ The two layers of text analysis (D39, D44):
 app/
   api/         main.py (FastAPI endpoints, D26), ingest.py (upload, URL, pipeline), jobs.py (job state in SQLite)
   agent/       agent.py (the loop), llm.py (the call of the LLM, openai library), config.py (.env), system_prompt.txt
-  ingest/      PDF -> book: pdf.py (Docling + pdftotext), chunker.py, book_format.py, health.py
+  ingest/      PDF -> book: pdf.py (Docling + pdftotext), formulas.py (LaTeX), chunker.py, book_format.py, health.py
   analysis/    text analysis: layer 1 clean, layer 2 search tokens
   search/      the search contract (base.py), BM25 in SQLite (sqlite_bm25.py), index.py (loads chunks)
   dev_ui/      a local page to try the search
@@ -107,6 +108,18 @@ reading a new book fails until both are back.
 Without Docker, `data/qdrant` can be open in one process at a time (the eval, the index command), not in the API and the
 worker together: use Docker for that.
 
+**Formulas** (D86): a small model that sees (Granite Docling V2 500M, Apache 2.0) reads the formulas of a book as LaTeX,
+on the CPU, 10-20 s each (physics: 126, about half an hour); a book without formulas skips it. An answer is used only when its letters, digits and signs
+are the ones of the PDF; a refused formula keeps its old text. Its weights (1.15 GB) are not in git. Without them a book is
+read as before, with a warning in `structure.json`. Download them once, on every machine that reads books:
+
+```bash
+uv run hf download ibm-granite/granite-docling-v2-500m --revision 5c755096c2bda47ca448794fb842f758dd959a58 --local-dir models/granite-docling-v2-500m
+```
+
+The worker needs 3.5 GB of RAM for it (`mem_limit` in `docker-compose.yml`). What the model wrote is kept in
+`data/books/<book>/formulas.json`, after every formula: a second reading of the same PDF does not run it again.
+
 **pdftotext must be Xpdf's, not Poppler's** (D61). Poppler's pdftotext, the usual Linux package (`poppler-utils`), writes "مثالً" for "مثلاً". On Windows, Git for Windows ships Xpdf's (`mingw64/bin/pdftotext`); on Linux, take the command line tools from xpdfreader.com. `PDFTOTEXT=<path>` picks one; `app.ingest.pdf` refuses Poppler's.
 
 The steps one by one:
@@ -153,14 +166,14 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 
 - **Generic for any book.** The sample PDFs are only for testing. Reading the PDF is left to ready-made tools (Docling, Xpdf `pdftotext`, D61) instead of rules tuned on our books. The few rules of our own (label words "فصل", "گفتار", "درس" and the list of box titles فعالیت, کاردرکلاس...) are at the top of `app/ingest/pdf.py` and can be changed for another publisher. Check every new rule on a book it was not tuned on.
 - **Judge Persian text with tests, not by eye.** Half-spaces, invisible marks and Arabic letter forms cannot be seen in a terminal. In Python files write invisible characters (such as the half-space `U+200C`) as escapes (`"\u200c"`); some tools turn an escape into the invisible character itself.
-- **Any change of `app/analysis` (layer 1 or layer 2) or of the chunker must raise `ANALYSIS_VERSION` (`app/analysis/pipeline.py`, currently 6) or `CHUNKER_VERSION`**, and the data must be rebuilt with `scripts/setup.py` (or `python -m app.ingest.pdf`, the chunker, then `python -m app.search.index`). The search index stores the tokens made by the old code while a question is analysed by the new one; raising the version makes `app.search.index` reload the books.
+- **Any change of `app/analysis` (layer 1 or layer 2) or of the chunker must raise `ANALYSIS_VERSION` (`app/analysis/pipeline.py`) or `CHUNKER_VERSION`**, and the data must be rebuilt with `scripts/setup.py` (or `python -m app.ingest.pdf`, the chunker, then `python -m app.search.index`). The search index stores the tokens made by the old code while a question is analysed by the new one; raising the version makes `app.search.index` reload the books.
 - **Handle shekar with care.** Its `WordSpacingNormalizer`, `VerbalSpacingNormalizer` and ya normalizer broke correct words ("یکی از", "در گذشته", "به‌یاد"), so they were dropped and a restricted version of our own in `app/analysis/filters.py` replaced them (D43). `tests/analysis/test_clean.py` locks these cases.
 - **MathType symbols** (physics and chemistry formulas) are Private Use characters in the PDF. Their conversion table is `PUA_MAP` in `filters.py` (D41). A meaningful symbol is never dropped; the test `test_no_unknown_mathtype_symbols` fails when it meets a new one.
 - **pdftotext must be Xpdf's** (see Running). `test_the_installed_pdftotext_is_xpdf` and `test_lam_alef_is_not_broken` fail when Poppler's is installed.
 
 ## The API
 
-`INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100 --workers 2` (Swagger at `/docs`), and next to it, on the same machine (they share `data/`), **the ingest worker: `uv run python -m app.worker`** (D70). The API only saves an uploaded PDF and queues a job in `data/jobs.db`; the worker takes it and reads the book. So a restart of the API loses nothing, and a worker that dies gives its job back to the queue once. Without a worker the jobs stay `queued`: `/health` shows `queued_jobs`. Any number of API processes works (a question is a thread waiting for the LLM). Memory: an API process is about 130 MB; a worker reading a book peaks at about 1.5 GB (D66). Budget = API processes x 130 MB + `MAX_INGEST_JOBS` x 1.5 GB; an 8 GB server is enough. The worker needs Xpdf `pdftotext`; without it the job fails with a message saying what to install. Every endpoint but `/health` needs the header `X-Internal-Key`; without `INTERNAL_KEY` set, everybody is refused.
+`INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8100 --workers 2` (Swagger at `/docs`), and next to it, on the same machine (they share `data/`), **the ingest worker: `uv run python -m app.worker`** (D70). The API only saves an uploaded PDF and queues a job in `data/jobs.db`; the worker takes it and reads the book. So a restart of the API loses nothing, and a worker that dies gives its job back to the queue once. Without a worker the jobs stay `queued`: `/health` shows `queued_jobs`. Any number of API processes works (a question is a thread waiting for the LLM). Memory: an API process is about 130 MB; a worker reading a book peaks at about 1.5 GB (D66), or about 3 GB while the formula model runs (D86). Budget = API processes x 130 MB + `MAX_INGEST_JOBS` x 3 GB; an 8 GB server is enough. The worker needs Xpdf `pdftotext`; without it the job fails with a message saying what to install. Every endpoint but `/health` needs the header `X-Internal-Key`; without `INTERNAL_KEY` set, everybody is refused.
 
 | Endpoint | What |
 |---|---|
@@ -172,6 +185,8 @@ The chunker counts tokens with the tokenizer of the embedding models (XLM-RoBERT
 | `DELETE /v1/books/{book_id}` | removes the book from the index and from the disk (`204`) |
 | `GET /health` | `{status, books}` |
 
+Formulas in `answer_md` and in the snippets are LaTeX (D20, D86): between `$` signs inside a sentence, between `$$` on a line of its own. The front end must show both, left to right, for example with KaTeX and its auto-render extension (`app/dev_ui/index.html` does).
+
 Settings (optional): `MAX_INGEST_JOBS` (books processed at the same time, in all the workers together; default 1), `JOBS_DB` (default `data/jobs.db`), `MAX_PDF_MB` (default 200), `LUMEN_DB`. A URL must be http(s) and point to a public address (no localhost, no inside network). A book id is letters, digits, `_` and `-`, never starting with `-`.
 
 ## A new book
@@ -181,7 +196,7 @@ a scan (no text layer) is refused; a warning says when the words look garbled, s
 
 ## Known problems (so nobody has to rediscover them)
 
-- Formulas are scrambled in the PDF and stay that way for now (D9).
+- Formulas are scrambled in the PDF. Most are read again as LaTeX (D86); those that Docling does not mark as a formula (inside a sentence, a table or a picture) or that fail the check stay scrambled. The check compares letters, digits and signs, not their places: an exponent written as an index would pass.
 - On Windows (case-insensitive file names) two book ids that differ only by case (`Book1`, `book1`) share one folder in `data/books/`; the search database keeps them apart. Not a problem on the Linux server.
 - In the physics book 6 equation numbers have reversed brackets, like `)3-3(`. Minor, not fixed.
 - Docling's reading order is followed as it is; a box or a figure label can land between two paragraphs of the main text.

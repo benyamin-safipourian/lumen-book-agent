@@ -11,7 +11,7 @@ student question (when it is searched) both go through it and nothing else, so t
 two always give the same tokens for the same words. Its steps, in order:
 
     NFC -> Arabic letters to Persian (ي ك) -> ...rest of layer 1 (clean)
-    -> drop diacritics -> tokenizer (a number and a Persian word glued together are two tokens)
+    -> LaTeX formulas to plain letters and digits (D86) -> drop diacritics -> tokenizer (a number and a Persian word glued together are two tokens)
     -> stopwords -> stemmer -> split at half-space -> unify alef / hamza / heh (after the stemmer, D44)
 """
 
@@ -26,7 +26,7 @@ from app.analysis.tokens import search_tokens
 # Raise it on ANY change of app/analysis: layer 1 (the stored text) or layer 2 (the search
 # tokens: stemmer, stopwords...). The search index stores it and app.search.index reloads a book
 # when it differs, so the index never keeps tokens made by older code.
-ANALYSIS_VERSION = 7  # 5: Docling + pdftotext (D61); 6: one lexical pipeline (D62); 7: shekar removes diacritics (D63)
+ANALYSIS_VERSION = 8  # 8: formulas as LaTeX (D86); 5: Docling + pdftotext (D61); 6: one lexical pipeline (D62); 7: shekar removes diacritics (D63)
 
 # Order matters: digit_tatweel must see the tatweel before anything else, and
 # presentation forms / control characters must be gone before shekar runs.

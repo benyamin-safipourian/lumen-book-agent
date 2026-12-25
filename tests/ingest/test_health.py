@@ -62,8 +62,7 @@ def test_a_pdf_without_text_is_refused_before_the_layout_model(tmp_path, monkeyp
         pdf.pdftotext()
     except RuntimeError as error:
         pytest.skip(str(error))
-    pdf._converter.cache_clear()
-    monkeypatch.setattr(pdf, "_converter", lambda: pytest.fail("the slow layout model must not run on a scan"))
+    monkeypatch.setattr(pdf, "layout", lambda p: pytest.fail("the slow layout model must not run on a scan"))
     scan = tmp_path / "اسکن.pdf"
     doc = pymupdf.open()
     for _ in range(5):

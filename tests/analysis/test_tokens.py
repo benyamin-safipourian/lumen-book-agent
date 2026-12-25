@@ -124,3 +124,16 @@ def test_book_text_and_a_question_go_through_one_pipeline(text):
     from app.search.sqlite_bm25 import index_tokens
 
     assert index_tokens([], clean(text)).split() == lexical_tokens(text)
+
+
+@pytest.mark.parametrize(
+    "latex, typed",
+    [
+        (r"$CO_{2}(g)+H_{2}O$", "CO2(g) + H2O"),
+        (r"$R_{eq}=\frac{R_{1}R_{2}}{R_{1}+R_{2}}=99/0k\Omega$", "Req = R1R2 / R1 + R2 = 99/0 k"),
+        (r"$P_{\text{مصرفی}}=RI^{2}$ توان", "Pمصرفی = RI2 توان"),
+        ("قیمت 5$ و 3$ است", "قیمت 5 و 3 است"),  # dollars, not a formula
+    ],
+)
+def test_a_formula_gives_the_tokens_of_its_letters_and_no_latex_words(latex, typed):
+    assert lexical_tokens(latex) == lexical_tokens(typed)

@@ -13,3 +13,4 @@ docs
 state.md
 models/e5-small/model.safetensors
 log.md
+models/granite-docling-v2-500m

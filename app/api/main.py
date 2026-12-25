@@ -36,7 +36,7 @@ from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import HTMLResponse, StreamingResponse
 from pydantic import BaseModel, Field, StringConstraints
 
-from app.agent.agent import NOT_FOUND, Answer, Event, Source, answer_events
+from app.agent.agent import CITATION, NOT_FOUND, Answer, Event, Source, answer_events
 from app.agent.config import read_env_file
 from app.agent.llm import clean_error, openai_llm
 from app.api.ingest import CHUNK, UPLOADS, write_pdf
@@ -52,6 +52,12 @@ SNIPPET = 150
 TOO_MANY = "امروز به سقف {n} سؤال رسیدی. از ساعت ۱۲ شب دوباره می\u200cتوانی بپرسی."
 ADMIN_PAGE = Path(__file__).with_name("admin.html")
 BookId = Annotated[str, PathParam(pattern=BOOK_ID_PATTERN, max_length=100)]
+
+
+def snippet(text: str) -> str:
+    """The start of a passage, never cut inside a formula ($...$, D86)."""
+    cut = text[:SNIPPET]
+    return text[: text.find("$", SNIPPET) + 1] or cut if cut.count("$") % 2 else cut
 
 
 class Message(BaseModel):
@@ -101,9 +107,8 @@ def _pages(pages: list[int]) -> str:
 
 
 def _with_pages(text: str, sources: list[Source]) -> str:
-    for s in sources:
-        text = text.replace(f"[{s.number}]", f"[ص {_pages(s.hit.pages)}]")
-    return text
+    pages = {str(s.number): f"[ص {_pages(s.hit.pages)}]" for s in sources}
+    return CITATION.sub(lambda m: pages.get(m[1], m[0]), text)
 
 
 def _sse(event: str, data: dict) -> str:
@@ -132,7 +137,7 @@ def to_response(result: Answer, trace_id: str) -> ChatResponse:
         return ChatResponse(answer_md=result.text, citations=[], case=result.case, trace_id=trace_id)
     if not result.found:
         return ChatResponse(answer_md=NOT_FOUND, citations=[], case="not_in_book", trace_id=trace_id)
-    citations = [Citation(page=s.hit.pages[0], snippet=s.hit.core[:SNIPPET]) for s in result.sources]
+    citations = [Citation(page=s.hit.pages[0], snippet=snippet(s.hit.core)) for s in result.sources]
     return ChatResponse(answer_md=_with_pages(result.text, result.sources), citations=citations, case=result.case, trace_id=trace_id)
 
 

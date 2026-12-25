@@ -20,6 +20,9 @@ dependencies = [
     "uvicorn>=0.54.0",
     "qdrant-client>=1.20.1",
     "transformers>=5.23",
+    # The formulas of a book (D86): where each character stands, and whether the LaTeX can be shown. Docling has both anyway.
+    "pypdfium2>=5.15",
+    "latex2mathml>=3.81",
 ]
 
 [dependency-groups]

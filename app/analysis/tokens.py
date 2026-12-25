@@ -4,6 +4,8 @@ Input is clean-layer text. The output is a list of simplified tokens used only
 for finding pages; it is never shown to anyone. Book text and student
 questions go through exactly the same steps.
 
+A formula in LaTeX between $ signs (D86) is first written as the plain text it had before: "$CO_{2}$" -> "CO2".
+
 Steps per token: drop diacritics, lowercase, ASCII digits, stopwords, strip a
 glued plural/comparative suffix, stem (repeated until stable), split at any
 ZWNJ left, unify alef/hamza/heh. Finally "می"/"نمی" are joined to the next
@@ -125,8 +127,19 @@ def _strip_glued_suffix(token: str) -> str:
 _VERB_PREFIXES = {"می", "نمی"}
 
 
+_FORMULA = re.compile(r"\$([^$\n]+)\$")
+
+
+def _plain_formula(match: re.Match) -> str:
+    """LaTeX -> its letters and digits: "R_{eq}=\\frac{R_{1}}{2}" -> "Req=  R1  2 ". No "frac" among the tokens."""
+    text = re.sub(r"\\(?:text|mathrm|mathcal)\{([^{}]*)\}", r"\1", match[1])
+    text = re.sub(r"[_^]\{([^{}]*)\}", r"\1", text).replace("_", "").replace("^", "")
+    return " " + re.sub(r"\\[A-Za-z]+|[{}\\]", " ", text) + " "
+
+
 def search_tokens(text: str) -> list[str]:
     """Clean-layer text -> search tokens."""
+    text = _FORMULA.sub(_plain_formula, text)
     text = _MORE_DIACRITICS.sub("", _remove_diacritics(text))
     parts = []
     for token in (piece for word in _TOKEN.findall(text) for piece in _NUMBER_WORD_EDGE.split(word)):

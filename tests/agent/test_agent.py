@@ -65,6 +65,11 @@ def test_searches_then_answers_with_the_pages_of_the_cited_sources():
     assert tool_message["role"] == "tool" and "[1] (صفحه 28 تا 29" in tool_message["content"] and "[2] (صفحه 30" in tool_message["content"]
 
 
+def test_a_cube_root_in_latex_is_not_a_citation():
+    llm = scripted(search_call("سازش گیرنده"), Reply(r"ریشه $\sqrt[2]{x}$ است [1]."))
+    assert [s.number for s in answer("؟", "b", Engine(), llm).sources] == [1]
+
+
 def test_the_model_may_search_again_with_other_words_and_numbers_go_on():
     engine = Engine()
     llm = scripted(search_call("بو چرا"), search_call("سازش", "c2"), Reply("پاسخ [1] و [2]."))

@@ -153,11 +153,14 @@ def answer_events(question: str, book_id: str, engine: SearchBackend, llm: LLM, 
     yield "answer", result
 
 
+CITATION = re.compile(r"(?<!\\sqrt)\[(\d+)\]")  # [1], but not the 3 of a cube root in LaTeX: \sqrt[3]{x} (D86)
+
+
 def _showable(text: str, numbered: list[Source]) -> str:
     """The part of an unfinished answer that may be seen: nothing before the first citation of a real source, because
     an answer without one is never shown, and no half written "[1"."""
     text = re.sub(r"\[\d*$", "", text)
-    cited = {int(n) for n in re.findall(r"\[(\d+)\]", text)}
+    cited = {int(n) for n in CITATION.findall(text)}
     return text if cited & {s.number for s in numbered} else ""
 
 
@@ -253,7 +256,7 @@ def _run(question: str, book_id: str, engine: SearchBackend, llm: LLM, history: 
 def _finish(text: str, numbered: list[Source], queries: list[str], grounded: bool) -> Answer:
     text = text.strip()
     cited = []
-    for n in dict.fromkeys(int(m) for m in re.findall(r"\[(\d+)\]", text)):
+    for n in dict.fromkeys(int(m) for m in CITATION.findall(text)):
         cited += [s for s in numbered if s.number == n]
     # The model sometimes adds the "not found" sentence to a real answer (one half is in the book): that is still an answer.
     says_something = bool(re.sub(r"\[\d+\]|[\s.]", "", text.replace(NOT_FOUND, "")))

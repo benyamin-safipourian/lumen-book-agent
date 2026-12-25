@@ -308,3 +308,10 @@ def test_command_line_survives_a_book_without_chunks_and_a_missing_book(tmp_path
     out = capsys.readouterr().out
     assert "empty: 0 chunks" in out and "nothere" in out and "Traceback" not in out
     assert json.loads((books / "empty" / "chunks.json").read_text(encoding="utf-8"))["chunks"] == []
+
+
+def test_a_formula_is_never_cut():
+    formula = r"$R = \frac{V + 1}{I + 2}$"  # 7 words
+    text = " ".join(f"a{i}" if i % 9 else formula for i in range(40))
+    cores = [c["core"] for c in run(md("# الف", text))]
+    assert " ".join(cores) == text and all(core.count("$") == 2 * core.count(formula) for core in cores)

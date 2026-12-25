@@ -3,6 +3,7 @@
     Docling (layout model, no OCR)    -> blocks of each page in reading order: heading (with its level),
                                          paragraph, list item, caption, table, picture, page header/footer,
                                          table of contents
+    Granite Docling V2 (app.ingest.formulas) -> the formulas as LaTeX, between $ signs, where a check agrees (D86)
     pdftotext of Xpdf                 -> the text inside each block: right-to-left order, the lam-alef
                                          ligature and the doubled letters of fake bold come out right
     small repairs (this file)         -> half-spaces, marks pushed away from their letter, "50آمپر"
@@ -37,14 +38,17 @@ import sys
 import tempfile
 import unicodedata
 from collections import Counter
+from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass
 from functools import cache
 from importlib.metadata import PackageNotFoundError, version
+from multiprocessing import get_context
 from pathlib import Path
 
 import pymupdf
 
 from app.analysis.pipeline import ANALYSIS_VERSION, clean
+from app.ingest import formulas
 from app.ingest.book_format import book_id, heading_line, page_marker
 from app.ingest.health import heading_problems, page_problems
 
@@ -122,6 +126,7 @@ class Block:
     box: tuple[float, float, float, float]  # left, top, right, bottom in PDF points, top-left origin
     text: str = ""  # raw pdftotext output
     size: float = 0.0  # dominant font size of the text in the box (PyMuPDF), 0 when unknown
+    latex: str = ""  # a formula that the model read and the check accepted (D86): stored as it is, not cleaned
 
 
 # --- pdftotext ----------------------------------------------------------------------------------
@@ -219,7 +224,6 @@ LAYOUT_CACHE_VERSION = 1
 DOCLING_RUNTIME = {"queue_max_size": 4, "layout_batch_size": 1}
 
 
-@cache
 def _converter():
     try:
         from docling.datamodel.base_models import InputFormat
@@ -234,6 +238,12 @@ def _converter():
 
 
 def layout(pdf: Path) -> tuple[list[Block], int]:
+    """`_layout` in a process of its own: Docling's 0.7 GB of RAM are free again when the formula model starts (D86)."""
+    with ProcessPoolExecutor(1, mp_context=get_context("spawn")) as pool:
+        return pool.submit(_layout, pdf).result()
+
+
+def _layout(pdf: Path) -> tuple[list[Block], int]:
     """The blocks of every page in reading order, and the number of pages."""
     from docling_core.types.doc import ContentLayer
 
@@ -301,6 +311,19 @@ def cached_layout(pdf: Path, path: Path, use_cache: bool = True) -> tuple[list[B
     blocks, page_count = layout(pdf)
     save_layout(path, key, blocks, page_count)
     return blocks, page_count
+
+
+def put_formulas(blocks: list[Block], found: dict[str, list[formulas.Part]]) -> list[Block]:
+    """The blocks with the LaTeX of their formulas. A formula block with several rows becomes several blocks: the
+    accepted ones as LaTeX, the others and the text between them as pdftotext reads them."""
+    out = []
+    for b in blocks:
+        parts = found.get(formulas.name(b.page, b.box), []) if b.label == "formula" else []
+        if any(p.ok for p in parts):
+            out += [Block(b.page, "formula" if p.chars else "text", p.box, latex=p.latex if p.ok else "") for p in parts]
+        else:
+            out.append(b)
+    return out
 
 
 def measure_fonts(pdf: Path, blocks: list[Block]) -> float:
@@ -431,7 +454,7 @@ def build(blocks: list[Block], page_count: int, body: float = 0.0) -> dict:
     for i, b in enumerate(blocks):
         if i in skip:
             continue
-        text = clean(repair(b.text))
+        text = f"${b.latex}$" if b.latex else clean(repair(b.text))
         if not text:
             continue
         pages[b.page].append(text)
@@ -456,12 +479,13 @@ def build(blocks: list[Block], page_count: int, body: float = 0.0) -> dict:
         "items": items,
         "toc_pages": sorted(toc),
         "printed": _printed(blocks),
+        "formulas": {"found": sum(b.label == "formula" for b in blocks), "as_latex": sum(bool(b.latex) for b in blocks)},
     }
 
 
 def _big_short_text(b: Block, text: str, body: float) -> bool:
     """A title Docling did not call one: a decorated chapter title it took for a picture, for example."""
-    return bool(body) and b.size >= body * SECTION_RATIO and looks_like_title(text)
+    return bool(body) and not b.latex and b.size >= body * SECTION_RATIO and looks_like_title(text)
 
 
 def _is_label(item: dict) -> bool:
@@ -595,9 +619,14 @@ def read_book(pdf: Path, layout_cache: Path | None = None, use_cache: bool = Tru
     if errors:
         raise ValueError(f"{pdf.name}: " + "; ".join(errors))
     blocks, page_count = cached_layout(pdf, layout_cache, use_cache) if layout_cache else layout(pdf)
+    warnings = []
+    boxes = [(b.page, b.box) for b in blocks if b.label == "formula"]
+    if layout_cache and boxes:
+        found, warnings = formulas.read_formulas(pdf, layout_key(pdf)["pdf_sha256"], boxes, layout_cache.with_name("formulas.json"))
+        blocks = put_formulas(blocks, found)
     read_blocks(pdf, blocks)
     body = measure_fonts(pdf, blocks)
-    return build(blocks, page_count, body)
+    return {**build(blocks, page_count, body), "warnings": warnings}
 
 
 def convert(pdf: Path, title: str | None = None, use_cache: bool = True) -> Path:
@@ -618,7 +647,8 @@ def convert(pdf: Path, title: str | None = None, use_cache: bool = True) -> Path
         "title": (title or "").strip() or pdf.stem,
         "source": pdf.name,
         "reader": reader,
-        "warnings": heading_problems(len(book["pages"]), len(headings)),
+        "warnings": heading_problems(len(book["pages"]), len(headings)) + book["warnings"],
+        "formulas": book["formulas"],
         "toc_pages": book["toc_pages"],
         "left_out": left_out(book),  # not lessons, not in book.md (D69)
         "outline": headings,

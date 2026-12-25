@@ -43,7 +43,7 @@ from typing import Callable
 
 from app.ingest.book_format import HEADING, PAGE_MARK
 
-CHUNKER_VERSION = 2
+CHUNKER_VERSION = 3
 ROOT = Path(__file__).resolve().parents[2]
 TOKENIZER_FILE = ROOT / "models" / "e5-small" / "tokenizer.json"
 BOOKS = Path("data/books")
@@ -206,7 +206,8 @@ class Chunker:
         return [span for span in spans if span[0] < span[1]]
 
     def words(self, text: str, s: int, e: int) -> list[tuple[int, int]]:
-        return [(s + m.start(), s + m.end()) for m in re.finditer(r"\S+", text[s:e])]
+        # A formula ($...$, D86) is one word: half of one is not LaTeX.
+        return [(s + m.start(), s + m.end()) for m in re.finditer(r"(?:\$[^$\n]+\$|\S)+", text[s:e])]
 
     def units(self, text: str, s: int, e: int, level: int) -> list[tuple[int, int]]:
         if level == PARAGRAPH:

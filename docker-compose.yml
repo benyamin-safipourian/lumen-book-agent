@@ -40,7 +40,11 @@ services:
   worker:
     <<: *agent
     command: ["uv", "run", "--no-sync", "python", "-m", "app.worker"]
-    mem_limit: 2500m  # Docling reading one book peaks at about 1.5 GB (D66)
+    volumes:
+      - ./data:/app/data
+      # The model that reads formulas (D86, README "Formulas"). Missing: books are read without LaTeX.
+      - ./models/granite-docling-v2-500m:/app/models/granite-docling-v2-500m:ro
+    mem_limit: 3500m  # Docling reading one book peaks at about 1.5 GB (D66), then the formula model at about 3 GB (D86)
 
   qdrant:
     image: qdrant/qdrant:v1.20.4

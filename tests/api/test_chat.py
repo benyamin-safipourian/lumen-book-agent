@@ -61,6 +61,13 @@ def test_a_source_on_two_pages_is_cited_as_a_range_and_with_its_first_page():
     assert data["answer_md"] == "جواب [ص ۲۸–۲۹]." and data["citations"] == [{"page": 28, "snippet": "هسته"}]
 
 
+def test_a_formula_is_not_cut_in_the_snippet_and_a_cube_root_is_not_a_citation():
+    formula = r"$x=\sqrt[1]{y}$"
+    hit = Hit("b:1:0", "b", "متن", "الف" * 48 + formula + " ادامه", ["ف"], [28], 1.0)  # the formula stands on the 150th letter
+    data = to_response(Answer(formula + " [1]", [Source(1, hit)], ["q"]), "t")
+    assert data.answer_md == formula + " [ص ۲۸]" and data.citations[0].snippet.endswith(formula)
+
+
 def test_history_and_the_selected_text_reach_the_model(api):
     client, llm = api
     llm[0] = good_llm()

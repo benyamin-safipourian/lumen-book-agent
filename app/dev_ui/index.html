@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>جست‌وجو در کتاب</title>
+<!-- Formulas ($...$, D86). Without internet they stay LaTeX. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.19.2/dist/katex.min.css" integrity="sha384-pHXqrv3W6LFGpC4ffQEL90CJmTBI3rdcCWFOTfFiHrD3lMEY5zC3v4hYBhS2YGIi" crossorigin="anonymous">
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.19.2/dist/katex.min.js" integrity="sha384-e3vlPAvhDRdkx+oYeJja1PD+npQ2/+zdMck4nH0/fqHOCK2iDt9S3/RYjeuZwKFJ" crossorigin="anonymous"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/katex@0.19.2/dist/contrib/auto-render.min.js" integrity="sha384-bjyGPfbij8/NDKJhSGZNP/khQVgtHUE5exjm4Ydllo42FwIgYsdLO2lXGmRBf5Mz" crossorigin="anonymous"></script>
 <style>
   :root {
     --bg: #f6f5f1; --card: #ffffff; --ink: #1d1d1f; --muted: #6b6b70; --line: #e3e1da;
@@ -54,6 +58,8 @@
   .body { margin: 8px 0 0; white-space: pre-wrap; overflow-wrap: anywhere; }
   mark { background: var(--mark); color: inherit; border-radius: 3px; padding: 0 2px; }
   .overlap { color: var(--muted); }
+  .katex { direction: ltr; unicode-bidi: isolate; }
+  .body { overflow-x: auto; overflow-y: hidden; }  /* a long formula scrolls, not the page */
   details { margin-top: 8px; font-size: 14px; color: var(--muted); }
   summary { cursor: pointer; }
   article.answer { border-color: var(--accent); background: var(--soft); }
@@ -93,6 +99,10 @@ const status = $("status"), results = $("results");
 function remember(key, value) { try { localStorage.setItem(key, value); } catch (e) {} }
 function recall(key) { try { return localStorage.getItem(key); } catch (e) { return null; } }
 
+function showFormulas() {
+  if (window.renderMathInElement) renderMathInElement(results, { delimiters: [{ left: "$$", right: "$$", display: true }, { left: "$", right: "$", display: false }], throwOnError: false });
+}
+
 function pagesText(pages) {
   if (!pages.length) return "";
   return pages.length === 1 ? `صفحه ${pages[0]}` : `صفحه ${pages[0]} تا ${pages[pages.length - 1]}`;
@@ -103,7 +113,7 @@ function fill(node, text, marks) {
   node.textContent = "";
   if (!marks.length) { node.append(text); return; }
   const escaped = marks.sort((a, b) => b.length - a.length).map((m) => m.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
-  for (const part of text.split(new RegExp("(" + escaped.join("|") + ")"))) {
+  for (const part of text.split(new RegExp("(\\$[^$\\n]+\\$|" + escaped.join("|") + ")"))) {
     if (marks.includes(part)) { const m = document.createElement("mark"); m.textContent = part; node.append(m); }
     else node.append(part);
   }
@@ -172,6 +182,7 @@ async function search(push) {
     results.append(none);
   }
   data.hits.forEach((hit) => results.append(card(hit)));
+  showFormulas();
 }
 
 function sourceCard(s) {
@@ -190,7 +201,7 @@ function sourceCard(s) {
 function answerCard(data) {
   const el = document.createElement("article"); el.className = "answer";
   const body = document.createElement("p"); body.className = "body";
-  for (const part of data.answer.split(/(\[\d+\])/)) {
+  for (const part of data.answer.split(/((?<!\\sqrt)\[\d+\])/)) {
     const n = /^\[(\d+)\]$/.exec(part);
     if (n && data.sources.some((s) => s.number === +n[1])) {
       const b = document.createElement("button"); b.type = "button"; b.className = "cite"; b.textContent = n[1];
@@ -237,6 +248,7 @@ async function ask() {
     status.textContent = `جواب در ${Math.round(data.ms / 1000)} ثانیه · جست‌وجوهای ایجنت: ${data.queries.join(" ، ") || "—"}`;
     results.append(answerCard(data));
     data.sources.forEach((s) => results.append(sourceCard(s)));
+    showFormulas();
   } catch (error) {
     status.className = "error"; status.textContent = error.message;
   } finally {
