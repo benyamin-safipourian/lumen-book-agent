@@ -43,7 +43,7 @@ const fa = (n, digits = 0) => Number(n).toLocaleString("fa-IR", { maximumFractio
 const CASES = { in_book: "جواب از کتاب", prerequisite: "جواب از کتاب، با توضیح بیرون از کتاب", not_in_book: "در کتاب پیدا نشد", clarify: "سلام، تشکر یا پرسیدن منظور", off_topic: "بی‌ربط به درس" };
 const TOOLS = { search_book: "جست‌وجو", ask_student: "پیام به دانش‌آموز", off_topic: "رد کردن سؤال بی‌ربط" };
 function el(tag, text = "", ...children) { const e = document.createElement(tag); e.textContent = text; e.append(...children); return e; }
-function result(q) { return q.status === 200 ? CASES[q.kind] : q.status === 499 ? "دانش‌آموز پیش از جواب رفت" : q.status ? `خطا (${q.status})` : "هنوز تمام نشده"; }
+function result(q) { return q.status === 200 ? CASES[q.kind] : q.status === 499 ? "دانش‌آموز پیش از جواب رفت" : q.status ? `خطا (${q.status})` : Date.now() - new Date(q.at) > 300000 ? "نیمه‌کاره ماند (سرور خاموش شد)" : "هنوز تمام نشده"; }
 
 function table(title, rows, key) {
   const sums = new Map();

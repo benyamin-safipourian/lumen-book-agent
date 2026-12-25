@@ -1,8 +1,14 @@
 """The agent loop with a scripted LLM: no key, no network (D: pytest passes without an API key)."""
 
+import asyncio
 import json
+import socket
+import threading
+import time
 from types import SimpleNamespace as NS
 
+import httpx
+import openai
 import pytest
 
 from app.agent import agent as ag
@@ -336,24 +342,42 @@ def test_closing_the_events_stops_the_llm():
     assert len(closed) == 2
 
 
-def stream_client(monkeypatch, chunks):
-    """openai.OpenAI that streams `chunks`; `seen["closed"]` tells that the connection was closed."""
-    seen = {}
-    adapter._client.cache_clear()
+def stream_client(monkeypatch, *tries):
+    """openai.AsyncOpenAI that streams the chunks of each try; an exception among them is raised there, a number is a wait in seconds.
+    `seen["closed"]` counts the connections that were closed."""
+    seen = {"tries": 0, "closed": 0}
+    adapter._async_client.cache_clear()
+    monkeypatch.setattr(adapter, "BEAT", 0.05)
 
     class Stream:
-        def __enter__(self):
-            return iter(chunks)
+        def __init__(self, chunks):
+            self.chunks = chunks
 
-        def __exit__(self, *error):
-            seen["closed"] = True
+        async def __aenter__(self):
+            return self.read()
+
+        async def read(self):
+            for item in self.chunks:
+                if isinstance(item, Exception):
+                    raise item
+                if isinstance(item, (int, float)):
+                    await asyncio.sleep(item)
+                else:
+                    yield item
+
+        async def __aexit__(self, *error):
+            seen["closed"] += 1
 
     class Client:
         def __init__(self, **kwargs):
-            create = lambda **request: seen.update(request=request) or Stream()  # noqa: E731
+            async def create(**request):
+                seen["request"] = request
+                seen["tries"] += 1
+                return Stream(tries[seen["tries"] - 1])
+
             self.chat = NS(completions=NS(create=create))
 
-    monkeypatch.setattr("openai.OpenAI", Client)
+    monkeypatch.setattr("openai.AsyncOpenAI", Client)
     return seen
 
 
@@ -381,11 +405,72 @@ def test_the_streaming_adapter_puts_the_parts_of_two_tool_calls_together(monkeyp
     assert reply.tool_calls == [ToolCall("a", "search_book", {"query": "یک"}), ToolCall("b", "search_book", {"query": "دو"})]
 
 
-def test_a_stream_that_breaks_off_or_takes_too_long_is_an_error_not_half_an_answer(monkeypatch):
-    stream_client(monkeypatch, [chunk("نصف جواب")])
+def test_a_stream_that_breaks_off_in_the_middle_is_an_error_not_half_an_answer(monkeypatch):
+    seen = stream_client(monkeypatch, [chunk("نصف جواب")])
     with pytest.raises(ConnectionError):
         list(openai_llm(CONFIG, stream=True)([], None, 40))
-    seen = stream_client(monkeypatch, [chunk("آهسته"), chunk("تر", finish="stop"), END])
+    assert seen["tries"] == 1  # the student may have read it: a second answer would not go on from there
+
+
+def api_error(kind, status=None):
+    request = httpx.Request("POST", "http://x")
+    return kind("x", response=httpx.Response(status, request=request), body=None) if status else kind(message="x", request=request)
+
+
+@pytest.mark.parametrize("drop", [api_error(openai.APIConnectionError), api_error(openai.InternalServerError, 502), None])
+def test_a_stream_that_drops_before_it_wrote_anything_is_sent_once_more(monkeypatch, drop):
+    broken = [chunk(), drop] if drop else [chunk()]  # None: it just ends, without a finish_reason
+    good = [chunk("سلام", finish="stop"), END]
+    seen = stream_client(monkeypatch, broken, good)
+    assert list(openai_llm(CONFIG, stream=True)([], None, 40))[-1].content == "سلام" and seen["tries"] == seen["closed"] == 2
+    seen = stream_client(monkeypatch, broken, broken, good)
+    with pytest.raises((openai.APIError, ConnectionError)):
+        list(openai_llm(CONFIG, stream=True)([], None, 40))
+    assert seen["tries"] == 2
+
+
+def test_a_refused_stream_is_not_sent_again(monkeypatch):
+    seen = stream_client(monkeypatch, [api_error(openai.AuthenticationError, 401)], [])
+    with pytest.raises(openai.AuthenticationError):
+        list(openai_llm(CONFIG, stream=True)([], None, 40))
+    assert seen["tries"] == 1
+
+
+def test_a_silent_llm_still_gives_signs_of_life_and_ends_when_its_time_is_over(monkeypatch):
+    seen = stream_client(monkeypatch, [chunk(), 60])
+    started, pieces = time.monotonic(), []
     with pytest.raises(TimeoutError):
-        list(openai_llm(CONFIG, stream=True)([], None, -1))
-    assert seen["closed"]
+        for piece in openai_llm(CONFIG, stream=True)([], None, 1):
+            pieces.append(piece)
+    assert time.monotonic() - started < 3 and len(pieces) > 5 and not any(pieces)
+    assert seen["closed"] == 1 and seen["tries"] == 1
+
+
+def test_closing_a_silent_stream_cuts_the_connection_at_once():
+    """With the real library and a real connection: the server must see that we are gone, or the model goes on (and costs)."""
+    server = socket.create_server(("127.0.0.1", 0))
+    gone = []
+
+    def silent_llm():
+        connection, _ = server.accept()
+        with connection:
+            connection.recv(65536)
+            connection.sendall(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n")
+            connection.settimeout(20)
+            try:
+                while connection.recv(65536):
+                    pass
+            except ConnectionError:
+                pass
+            gone.append(time.monotonic())
+
+    thread = threading.Thread(target=silent_llm, daemon=True)
+    thread.start()
+    config = LLMConfig("m", f"http://127.0.0.1:{server.getsockname()[1]}/v1", "k")
+    pieces = openai_llm(config, stream=True)([{"role": "user", "content": "x"}], None, 60)
+    assert next(pieces) == ""  # a second of silence
+    left = time.monotonic()
+    pieces.close()
+    thread.join(5)
+    server.close()
+    assert gone and gone[0] - left < 1

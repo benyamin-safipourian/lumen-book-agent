@@ -111,8 +111,8 @@ def _sse(event: str, data: dict) -> str:
 
 
 class EventStream(StreamingResponse):
-    """Server-Sent Events that close `events` as soon as the student is gone. Left to the garbage collector, that came
-    up to half a minute later, and the LLM went on writing (and costing) until then."""
+    """Server-Sent Events that close `events` within about a second (BEAT in app.agent.llm) after the student is gone. Left
+    to the garbage collector, that came up to half a minute later, and the LLM went on writing (and costing) until then."""
 
     def __init__(self, lines: Iterator[str], events: Iterator[Event]):
         # X-Accel-Buffering: nginx would keep the pieces and send them all at the end
@@ -167,8 +167,15 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
             question += f"\n\nمتن انتخاب\u200cشده\u200cی دانش\u200cآموز در کتاب: «{req.reader.selected_text}»"
         status, response = 499, None  # 499: the student left before the answer was ready
         queries, sources, steps, cited = [], [], [], set()
+
+        def note(write, *what) -> None:
+            try:
+                write(trace_id, *what)
+            except sqlite3.Error as error:  # a full disk, a broken file: only the note (and the limit) is lost, not the answer
+                log.warning(json.dumps({"trace_id": trace_id, "questions": f"{type(error).__name__}: {error}"}))
+
         try:
-            questions.start(trace_id, req.user_id, req.book_id, question)
+            note(questions.start, req.user_id, req.book_id, question)
             llm = llm_factory(stream=True) if stream else llm_factory()
             with closing(answer_events(question, req.book_id, engine, llm, [m.model_dump() for m in req.history])) as events:
                 for kind, value in events:
@@ -201,10 +208,7 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
             ms, case = round(1000 * (time.perf_counter() - started)), response and response.case
             path = {"queries": queries, "steps": steps,
                     "sources": [{"pages": s.hit.pages, "path": s.hit.path, "cited": s.number in cited} for s in sources]}
-            try:
-                questions.finish(trace_id, status, case, ms, response and response.answer_md, path)
-            except sqlite3.Error as error:  # the student has the answer; only the note about it is lost
-                log.warning(json.dumps({"trace_id": trace_id, "questions": type(error).__name__}))
+            note(questions.finish, status, case, ms, response and response.answer_md, path)
             # the question itself is not logged: it belongs to the student
             log.info(json.dumps({"trace_id": trace_id, "book_id": req.book_id, "status": status, "case": case,
                                  "searches": len(queries), "ms": ms, "steps": steps}))
@@ -232,7 +236,7 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
             try:
                 for name, value in chain([first], events):
                     if name == "text" and not value:
-                        yield ": \n\n"  # a comment while the model thinks: the connection stays open, and we notice who left
+                        yield ": \n\n"  # a comment, every second or more often: the connection stays open, and we notice who left
                     else:
                         yield _sse(name, {"text": value} if name == "text" else value.model_dump() if name == "done" else value)
             except HTTPException as error:

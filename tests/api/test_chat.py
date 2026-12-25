@@ -338,8 +338,11 @@ def test_the_questions_need_the_key_and_the_page_itself_holds_nothing(api):
     assert "innerHTML" not in page.text and "://" not in page.text  # questions are shown as text; nothing comes from outside
 
 
-def test_a_broken_record_does_not_take_the_answer_from_the_student(api, monkeypatch):
+@pytest.mark.parametrize("step", ["start", "finish"])
+@pytest.mark.parametrize("path", ["/v1/chat", "/v1/chat/stream"])
+def test_a_broken_record_does_not_take_the_answer_from_the_student(api, monkeypatch, path, step):
     client, llm = api
     llm[0] = good_llm()
-    monkeypatch.setattr(QuestionStore, "finish", lambda *a: (_ for _ in ()).throw(sqlite3.OperationalError("disk is full")))
-    assert client.post("/v1/chat", json=BODY, headers=KEY).status_code == 200
+    monkeypatch.setattr(QuestionStore, step, lambda *a: (_ for _ in ()).throw(sqlite3.OperationalError("disk is full")))
+    response = client.post(path, json={**BODY, "user_id": "u1"}, headers=KEY)
+    assert response.status_code == 200 and "in_book" in response.text and "disk is full" not in response.text

@@ -13,6 +13,7 @@ from pathlib import Path
 from app.dbutil import enable_wal
 
 KEEP_DAYS = 30
+LONGEST = timedelta(minutes=5)  # no answer takes this long: a question still open after it was cut off by a restart of ours
 IRAN = timezone(timedelta(hours=3, minutes=30))  # the day of a student starts at midnight there; no summer time since 2022
 # shortcut: one price for all rows, of gapgpt-deepseek-v4.1-flash on 2026-12-25; keep the price in the row when the model changes
 PRICE_IN, PRICE_OUT = 0.14, 0.55  # dollars per million tokens
@@ -58,8 +59,8 @@ class QuestionStore:
             try:
                 self._forget(con)
                 if user_id and self.per_day and con.execute(
-                    "SELECT count(*) FROM questions WHERE user_id = ? AND day = ? AND (status IS NULL OR status IN (200, 499))",
-                    (user_id, now.date().isoformat())).fetchone()[0] >= self.per_day:
+                    "SELECT count(*) FROM questions WHERE user_id = ? AND day = ? AND (status IN (200, 499) OR (status IS NULL AND at > ?))",
+                    (user_id, now.date().isoformat(), (now - LONGEST).isoformat(timespec="seconds"))).fetchone()[0] >= self.per_day:
                     raise TooMany(user_id)
                 con.execute("INSERT INTO questions (trace_id, day, at, user_id, book_id, question) VALUES (?, ?, ?, ?, ?, ?)",
                             (trace_id, now.date().isoformat(), now.isoformat(timespec="seconds"), user_id, book_id, question))

@@ -39,6 +39,17 @@ def test_our_failures_do_not_count_but_leaving_does(tmp_path):
         store.start("more", "u", "b", "?")
 
 
+def test_a_question_cut_off_by_a_restart_stops_counting(tmp_path, clock):
+    clock[0] = NOW.replace(hour=12)
+    store = QuestionStore(tmp_path / "q.db", 1)
+    store.start("cut off", "u", "b", "?")  # and then the server dies: finish never comes
+    clock[0] += timedelta(minutes=2)
+    with pytest.raises(TooMany):  # it may still be on its way
+        store.start("early", "u", "b", "?")
+    clock[0] += timedelta(minutes=4)
+    store.start("later", "u", "b", "?")
+
+
 def test_the_limit_holds_when_everything_comes_at_once(tmp_path):
     def ask(i):
         try:
