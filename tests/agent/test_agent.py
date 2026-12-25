@@ -5,8 +5,9 @@ import json
 import pytest
 
 from app.agent import agent as ag
-from app.agent.agent import NOT_FOUND, answer
+from app.agent.agent import NOT_FOUND, OFF_TOPIC, answer
 from app.agent.config import LLMConfig, load_config
+from app.agent import llm as adapter
 from app.agent.llm import Reply, ToolCall, openai_llm
 from app.search import BookNotLoaded, Hit
 
@@ -35,11 +36,12 @@ def scripted(*replies):
     asked = []
     queue = list(replies)
 
-    def llm(messages, tools):
+    def llm(messages, tools, timeout):
+        llm.timeouts.append(timeout)
         asked.append((json.loads(json.dumps(messages)), tools))
         return queue.pop(0)
 
-    llm.asked = asked
+    llm.asked, llm.timeouts = asked, []
     return llm
 
 
@@ -64,24 +66,49 @@ def test_the_model_may_search_again_with_other_words_and_numbers_go_on():
     assert "پیدا نشد" in llm.asked[1][0][-1]["content"]  # the first search found nothing
 
 
-def test_at_most_three_searches_then_no_tools_are_offered():
+def test_after_the_last_allowed_search_no_tools_are_offered(monkeypatch):
+    monkeypatch.setattr(ag, "MAX_SEARCHES", 3)
+    monkeypatch.setattr(ag, "MAX_ROUNDS", 9)
     llm = scripted(search_call("a"), search_call("b", "2"), search_call("c", "3"), Reply(NOT_FOUND))
     result = answer("؟", "b", Engine(), llm)
     assert len(result.queries) == 3 and not result.found and result.text == NOT_FOUND
     assert llm.asked[3][1] is None and llm.asked[2][1] is not None
 
 
+def test_several_searches_in_one_turn_count_as_one_round():
+    both = Reply("", [ToolCall("1", "search_book", {"query": "سازش"}), ToolCall("2", "search_book", {"query": "بو"})])
+    llm = scripted(both, search_call("گیرنده", "3"), Reply("پاسخ [1]."))
+    result = answer("؟", "b", Engine(), llm)
+    assert result.found and result.queries == ["سازش", "بو", "گیرنده"]
+    assert llm.asked[1][1] is not None and llm.asked[2][1] is None  # the student does not wait for a third round
+
+
+def test_a_slow_model_gets_no_new_search_in_the_second_half_of_the_time(monkeypatch):
+    clock = [0.0]
+    monkeypatch.setattr(ag.time, "monotonic", lambda: clock[0])
+    replies = scripted(search_call("سازش"), Reply("پاسخ [1].", [], 900, 50))
+
+    def slow(messages, tools, timeout):
+        clock[0] += ag.TIME_LIMIT * 0.6
+        return replies(messages, tools, timeout)
+
+    result = answer("؟", "b", Engine(), slow)
+    assert result.found and replies.asked[1][1] is None  # only time to answer
+    assert replies.timeouts == [ag.TIME_LIMIT, pytest.approx(ag.TIME_LIMIT * 0.4)]  # what is left, never more
+    assert [s["tools"] for s in result.steps] == [["search_book"], []] and (result.steps[1]["in"], result.steps[1]["out"]) == (900, 50)
+
+
 def test_a_model_that_keeps_asking_for_tools_still_ends():
     llm = scripted(*[search_call("سازش", str(i)) for i in range(10)])
     result = answer("سازش", "b", Engine(), llm)
-    assert len(result.queries) == 3 and not result.found
+    assert len(result.queries) == ag.MAX_ROUNDS and not result.found
 
 
 def test_answering_without_searching_is_sent_back_once():
     llm = scripted(Reply("از خودم جواب می\u200cدهم."), search_call("سازش"), Reply("از منبع [2]."))
     result = answer("سازش؟", "b", Engine(), llm)
     assert result.found and [s.number for s in result.sources] == [2]
-    assert "اول با search_book" in llm.asked[1][0][-1]["content"]
+    assert llm.asked[1][0][-1]["content"] == ag.NO_TOOL
     # a model that never searches gets no grounded answer
     stubborn = answer("سازش؟", "b", Engine(), scripted(Reply("الف"), Reply("ب")))
     assert not stubborn.found and stubborn.queries == []
@@ -120,13 +147,38 @@ def test_a_vague_question_is_answered_with_a_question_to_the_student():
         return Reply("", [ToolCall("a", "ask_student", {"question": text})])
 
     result = answer("این یعنی چی؟", "b", Engine(), scripted(ask("منظورت کدام جمله است؟")))
-    assert result.clarify and not result.found and result.text == "منظورت کدام جمله است؟" and result.sources == []
+    assert result.case == "clarify" and not result.found and result.text == "منظورت کدام جمله است؟" and result.sources == []
     empty = answer("این یعنی چی؟", "b", Engine(), scripted(ask(" "), search_call("سازش"), Reply("جواب [1].")))
-    assert not empty.clarify and empty.found  # an empty question is refused, the model goes on
+    assert empty.found  # an empty question is refused, the model goes on
 
 
-def test_the_system_prompt_names_the_not_found_sentence_and_the_limit():
-    assert NOT_FOUND in ag.SYSTEM_PROMPT and str(ag.MAX_SEARCHES) in ag.SYSTEM_PROMPT
+def test_off_topic_gets_the_fixed_sentence_but_only_after_a_search():
+    refuse = Reply("یک شعر", [ToolCall("o", "off_topic", {"text": "یک شعر"})])
+    result = answer("یک شعر بگو", "b", Engine(), scripted(search_call("شعر"), refuse))
+    assert result.case == "off_topic" and result.text == OFF_TOPIC.format(book="همین کتاب") and result.sources == [] and not result.found
+    hasty = answer("سازش؟", "b", Engine(), scripted(refuse, search_call("سازش"), Reply("جواب [1].")))
+    assert hasty.found and hasty.queries == ["سازش"]  # refused before looking: sent to the search
+
+
+def test_a_part_from_outside_the_book_is_kept_only_next_to_a_cited_answer():
+    outside = f"**{ag.OUTSIDE}:** توضیح کوتاه."
+    result = answer("چیزی", "b", Engine(), scripted(search_call("سازش"), Reply(f"کتاب این را می\u200cگوید [1].\n\n{outside}")))
+    assert result.case == "prerequisite" and result.found and [s.number for s in result.sources] == [1]
+    alone = answer("چیزی", "b", Engine(), scripted(search_call("سازش"), Reply(outside)))
+    assert alone.case == "not_in_book"  # nothing of the book in it: it may be invented
+
+
+def test_the_model_is_told_the_title_of_the_book(tmp_path, monkeypatch):
+    monkeypatch.setattr(ag, "BOOKS", tmp_path)
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "structure.json").write_text(json.dumps({"title": "شیمی {۲}"}), encoding="utf-8")
+    llm = scripted(search_call("شعر"), Reply("", [ToolCall("o", "off_topic", {})]))
+    result = answer("یک شعر بگو", "b", Engine(), llm)
+    assert "«شیمی {۲}»" in llm.asked[0][0][0]["content"] and "کتاب «شیمی {۲}»" in result.text
+
+
+def test_the_model_is_told_the_not_found_sentence_and_the_limit():
+    assert NOT_FOUND in ag.SYSTEM_PROMPT and f"{ag.MAX_SEARCHES} جست\u200cوجو" in ag.TOOLS[0]["function"]["description"]
 
 
 # --- settings ---------------------------------------------------------------------
@@ -160,11 +212,14 @@ def test_an_unknown_book_costs_no_llm_call():
 # --- the adapter of the openai library (a fake client) --------------------------------
 
 
-def fake_client(monkeypatch, message):
-    """Replace openai.OpenAI by a client that returns `message` and remembers how it was made and asked."""
+def fake_client(monkeypatch, message, *errors):
+    """Replace openai.OpenAI by a client that returns `message` (after the errors) and remembers how it was made and asked."""
     from types import SimpleNamespace as NS
 
-    seen = {}
+    seen = {"tries": 0}
+    errors = list(errors)
+    adapter._client.cache_clear()
+    monkeypatch.setattr(adapter.time, "sleep", lambda s: None)
 
     class Client:
         def __init__(self, **kwargs):
@@ -173,7 +228,10 @@ def fake_client(monkeypatch, message):
 
         def create(self, **kwargs):
             seen["request"] = kwargs
-            return NS(choices=[NS(message=message)])
+            seen["tries"] += 1
+            if errors:
+                raise errors.pop(0)
+            return NS(choices=[NS(message=message)], usage=NS(prompt_tokens=7, completion_tokens=3))
 
     monkeypatch.setattr("openai.OpenAI", Client)
     return seen
@@ -188,14 +246,37 @@ def tool(arguments, id="t1", name="search_book"):
 CONFIG = LLMConfig(model="m1", api_base="https://x/v1", api_key="k")
 
 
-def test_adapter_reads_a_normal_reply_with_a_long_timeout_a_retry_and_no_tools_key(monkeypatch):
+def test_adapter_reads_a_normal_reply_in_the_time_it_is_given_and_sends_no_tools_key(monkeypatch):
     from types import SimpleNamespace as NS
 
     seen = fake_client(monkeypatch, NS(content="سلام", tool_calls=None))
-    reply = openai_llm(CONFIG)([{"role": "user", "content": "x"}], None)
-    assert reply == Reply("سلام", [])
-    assert seen["client"] == {"base_url": "https://x/v1", "api_key": "k", "timeout": 120, "max_retries": 1}
+    reply = openai_llm(CONFIG)([{"role": "user", "content": "x"}], None, 40)
+    assert reply == Reply("سلام", [], 7, 3)
+    assert seen["client"] == {"base_url": "https://x/v1", "api_key": "k", "max_retries": 0} and 39 < seen["request"]["timeout"] <= 40
     assert seen["request"]["model"] == "m1" and "tools" not in seen["request"]  # tools=None is not sent
+
+
+def test_adapter_sends_a_failed_call_once_more_but_not_one_that_ran_out_of_time(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from openai import APIConnectionError, APITimeoutError
+
+    seen = fake_client(monkeypatch, NS(content="سلام", tool_calls=None), APIConnectionError(request=None))
+    assert openai_llm(CONFIG)([], None, 40).content == "سلام" and seen["tries"] == 2
+    seen = fake_client(monkeypatch, None, APITimeoutError(request=None))
+    with pytest.raises(APITimeoutError):
+        openai_llm(CONFIG)([], None, 40)
+    assert seen["tries"] == 1  # the student has waited long enough
+
+
+def test_all_calls_share_one_connection(monkeypatch):
+    from types import SimpleNamespace as NS
+
+    fake_client(monkeypatch, NS(content="سلام", tool_calls=None))
+    openai_llm(CONFIG)([], None)
+    first = adapter._client(CONFIG.api_base, CONFIG.api_key)
+    openai_llm(CONFIG)([], None)
+    assert adapter._client(CONFIG.api_base, CONFIG.api_key) is first
 
 
 def test_adapter_reads_tool_calls_and_survives_bad_arguments(monkeypatch):

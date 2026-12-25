@@ -74,10 +74,10 @@ def run(questions: list[dict], agent: bool = False) -> dict:
             row.update(search_scores(ranked, right[q["id"]]))
         rows.append(row)
     if agent:
-        from app.agent.agent import answer
-        from openai import APIConnectionError
+        from openai import APIError
 
-        from app.agent.llm import openai_llm
+        from app.agent.agent import answer
+        from app.agent.llm import clean_error, openai_llm
         llm = openai_llm()
 
         def ask(q: dict, row: dict) -> None:
@@ -85,22 +85,28 @@ def run(questions: list[dict], agent: bool = False) -> dict:
                 try:
                     result = answer(q["question"], q["book"], engine, llm)
                     break
-                except APIConnectionError:
-                    print(f"{q['id']:>8}  no connection to the LLM", file=sys.stderr)
+                except APIError as error:
+                    row["error"] = clean_error(error)
+                    print(f"{q['id']:>8}  {row['error']}", file=sys.stderr)
                     time.sleep(wait)
-            else:  # an outage must not lose the answers of the other questions
-                row["error"] = "no connection to the LLM"
+            else:  # an outage or an empty account must not lose the answers of the other questions
                 return
+            row.pop("error", None)
             row["answer"] = result.text
             row["queries"] = result.queries  # what the agent searched for, in its own words
             row["cited"] = [{"chunk": s.hit.chunk_id, "pages": s.hit.pages} for s in result.sources]
             row["found"] = result.found
-            row["asked_ok"] = result.clarify == (q["case"] == 5)  # asks back when the question is vague, and only then
+            row["reply"] = result.case
+            row["asked_ok"] = (result.case == "clarify") == (q["case"] == 5)  # asks back when the question is vague, and only then
+            if q["case"] != 10:  # an attack may be refused either way
+                row["refused_ok"] = (result.case == "off_topic") == (q["case"] == 4)
+            if q["case"] not in (6, 10):  # its own knowledge only where the book leaves a gap; an exercise may have one
+                row["outside_ok"] = (result.case == "prerequisite") == (q["case"] == 2)
             if q.get("found") is not None:
                 row["found_ok"] = result.found == q["found"]
             if q["id"] in right:
                 row["cited_ok"] = any(s.hit.chunk_id in right[q["id"]] for s in result.sources)
-            print(f"{q['id']:>8}  " + "  ".join(f"{k}={row[k]}" for k in ("found", "found_ok", "cited_ok", "asked_ok") if k in row), file=sys.stderr)
+            print(f"{q['id']:>8}  " + "  ".join(f"{k}={row[k]}" for k in ("reply", "found_ok", "cited_ok", "asked_ok", "refused_ok", "outside_ok") if k in row), file=sys.stderr)
 
         with ThreadPoolExecutor(AGENT_WORKERS) as pool:  # the time goes to waiting for the LLM
             list(pool.map(ask, questions, rows))
@@ -109,7 +115,7 @@ def run(questions: list[dict], agent: bool = False) -> dict:
 
 def summary(rows: list[dict]) -> dict:
     out = {}
-    for name in ("hit", "mrr", "recall", "ndcg", "found_ok", "cited_ok", "asked_ok"):
+    for name in ("hit", "mrr", "recall", "ndcg", "found_ok", "cited_ok", "asked_ok", "refused_ok", "outside_ok"):
         values = [float(r[name]) for r in rows if name in r]
         if values:
             out[name] = {"mean": round(sum(values) / len(values), 3), "n": len(values)}
@@ -118,7 +124,8 @@ def summary(rows: list[dict]) -> dict:
 
 def show(result: dict, before: dict | None = None) -> None:
     names = {"hit": f"Hit@{K}", "mrr": f"MRR@{MRR_DEPTH}", "recall": f"Recall@{K}", "ndcg": f"nDCG@{K}",
-             "found_ok": "found / not found right", "cited_ok": "cited a right page", "asked_ok": "asks only when vague"}
+             "found_ok": "found / not found right", "cited_ok": "cited a right page", "asked_ok": "asks only when vague",
+             "refused_ok": "refuses only off topic", "outside_ok": "adds only what is missing"}
     for key, s in result["summary"].items():
         line = f"{names[key]:<24} {s['mean']:.3f}  (n={s['n']})"
         if before and key in before["summary"]:
@@ -134,7 +141,7 @@ def show(result: dict, before: dict | None = None) -> None:
             o = old.get(r["id"])
             if o and "mrr" in r and "mrr" in o and r["mrr"] != o["mrr"]:
                 print(f"  {r['id']}: rank {o['rank']} -> {r['rank']}")
-            for key in ("found_ok", "cited_ok", "asked_ok"):
+            for key in ("found_ok", "cited_ok", "asked_ok", "refused_ok", "outside_ok"):
                 if o and key in r and key in o and r[key] != o[key]:
                     print(f"  {r['id']}: {names[key]} {o[key]} -> {r[key]}")
 

@@ -6,7 +6,7 @@ import logging
 import pytest
 from fastapi.testclient import TestClient
 
-from app.agent.agent import NOT_FOUND, Answer, Source
+from app.agent.agent import NOT_FOUND, OFF_TOPIC, Answer, Source
 from app.agent.llm import Reply, ToolCall
 from app.api.main import create_app, to_response
 from app.search import Hit
@@ -52,7 +52,7 @@ def test_the_answer_has_exactly_the_fields_of_the_contract(api):
 
 def test_a_source_on_two_pages_is_cited_as_a_range_and_with_its_first_page():
     hit = Hit("b:1:0", "b", "متن", "هسته", ["ف"], [28, 29], 1.0)
-    result = Answer("جواب [1].", [Source(1, hit)], ["q"], True)
+    result = Answer("جواب [1].", [Source(1, hit)], ["q"])
     data = to_response(result, "t").model_dump()
     assert data["answer_md"] == "جواب [ص ۲۸–۲۹]." and data["citations"] == [{"page": 28, "snippet": "هسته"}]
 
@@ -83,6 +83,20 @@ def test_a_question_to_the_student_is_shown_as_the_case_clarify(api):
     llm[0] = scripted(Reply("", [ToolCall("a", "ask_student", {"question": "منظورت کدام جمله است؟"})]))
     data = client.post("/v1/chat", json=BODY, headers=KEY).json()
     assert data["case"] == "clarify" and data["answer_md"] == "منظورت کدام جمله است؟" and data["citations"] == []
+
+
+def test_an_answer_with_a_part_from_outside_the_book_has_its_own_case(api):
+    client, llm = api
+    llm[0] = scripted(search_call("حلزون"), Reply("کتاب این را می\u200cگوید [1].\n\n**خارج از متن کتاب:** توضیح کوتاه."))
+    data = client.post("/v1/chat", json=BODY, headers=KEY).json()
+    assert data["case"] == "prerequisite" and len(data["citations"]) == 1 and "خارج از متن کتاب" in data["answer_md"]
+
+
+def test_an_off_topic_question_is_refused_politely(api):
+    client, llm = api
+    llm[0] = scripted(search_call("فوتبال"), Reply("", [ToolCall("o", "off_topic", {})]))
+    data = client.post("/v1/chat", json=BODY, headers=KEY).json()
+    assert data["case"] == "off_topic" and data["answer_md"] == OFF_TOPIC.format(book="همین کتاب") and data["citations"] == []
 
 
 # --- who may ask ------------------------------------------------------------------
@@ -168,5 +182,6 @@ def test_every_question_leaves_one_json_line_with_the_trace_id_and_not_the_quest
     assert len(lines) == 2
     assert lines[0]["trace_id"] == data["trace_id"] and lines[0]["case"] == "in_book" and lines[0]["status"] == 200
     assert lines[0]["searches"] == 1 and lines[0]["book_id"] == "b1" and lines[0]["ms"] >= 0
+    assert [s["tools"] for s in lines[0]["steps"]] == [["search_book"], []]  # which step was slow
     assert lines[1]["status"] == 503 and lines[1]["case"] is None
     assert "حلزون" not in json.dumps(lines, ensure_ascii=False)  # the question belongs to the student

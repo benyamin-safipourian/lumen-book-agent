@@ -11,7 +11,6 @@ Run:  INTERNAL_KEY=... uv run uvicorn app.api.main:create_app --factory --port 8
 Many worker processes are fine: chat is threads waiting for the LLM. The books are read by a separate program,
 `python -m app.worker` (D70), which takes the jobs from the queue in SQLite (data/jobs.db).
 Swagger: /docs. The agent keeps no session: the backend sends `history` (D5).
-Not here yet: the cases prerequisite/off_topic (phase 5, the graph).
 """
 
 import hmac
@@ -90,15 +89,15 @@ def _pages(pages: list[int]) -> str:
 
 def to_response(result: Answer, trace_id: str) -> ChatResponse:
     """[1] in the answer becomes [ص ۵۲]. An answer that cites nothing of the book is not shown (it may be invented)."""
-    if result.clarify:  # a question to the student: nothing of the book in it, so nothing to cite
-        return ChatResponse(answer_md=result.text, citations=[], case="clarify", trace_id=trace_id)
+    if result.case in ("clarify", "off_topic"):  # nothing of the book in them, so nothing to cite
+        return ChatResponse(answer_md=result.text, citations=[], case=result.case, trace_id=trace_id)
     if not result.found:
         return ChatResponse(answer_md=NOT_FOUND, citations=[], case="not_in_book", trace_id=trace_id)
     text = result.text
     for s in result.sources:
         text = text.replace(f"[{s.number}]", f"[ص {_pages(s.hit.pages)}]")
     citations = [Citation(page=s.hit.pages[0], snippet=s.hit.core[:SNIPPET]) for s in result.sources]
-    return ChatResponse(answer_md=text, citations=citations, case="in_book", trace_id=trace_id)
+    return ChatResponse(answer_md=text, citations=citations, case=result.case, trace_id=trace_id)
 
 
 def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, internal_key: str | None = None,
@@ -128,7 +127,7 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
         question = req.question
         if req.reader and req.reader.selected_text:
             question += f"\n\nمتن انتخاب\u200cشده\u200cی دانش\u200cآموز در کتاب: «{req.reader.selected_text}»"
-        status, case, searches = 200, None, 0
+        status, case, searches, steps = 200, None, 0, []
         try:
             result = answer(question, req.book_id, engine, llm_factory(), [m.model_dump() for m in req.history])
         except BookNotLoaded as error:
@@ -139,10 +138,10 @@ def create_app(engine: SearchBackend | None = None, llm_factory=openai_llm, inte
             status, detail = 502, clean_error(error)
         else:
             response = to_response(result, trace_id)
-            case, searches = response.case, len(result.queries)
+            case, searches, steps = response.case, len(result.queries), result.steps
         # the question itself is not logged: it belongs to the student
         log.info(json.dumps({"trace_id": trace_id, "book_id": req.book_id, "status": status, "case": case,
-                             "searches": searches, "ms": round(1000 * (time.perf_counter() - started))}))
+                             "searches": searches, "ms": round(1000 * (time.perf_counter() - started)), "steps": steps}))
         if status != 200:
             raise HTTPException(status, detail)
         return response

@@ -14,7 +14,7 @@ A student asks a question about one specific book. The agent answers only from t
 | Layer 1 cleaning and layer 2 search tokens (`app/analysis/`) | done, tested | D39 to D45 |
 | Chunker (`app/ingest/chunker.py`) | done, tested. Open: parent-child retrieval and LLM context sentence | D47 to D51 |
 | Search (`app/search/`): BM25 in SQLite, or hybrid (BM25 + e5 vectors in Qdrant, fused by rank) | done, tested. Hybrid: Hit@6 0.85 -> 0.90 | D53, D73 |
-| Agent v0 (`app/agent/`): one search tool, up to 3 searches, answer with pages | done, tested with a fake LLM and tried on the real one. Slow: 25-45 s per LLM call from this machine | D56 |
+| Agent v0 (`app/agent/`): three tools (search, ask back, off topic), up to 5 searches in 2 rounds, 120 s at most, answer with pages | done, tested with a fake LLM and tried on the real one. Slow: 10-70 s per answer, 95% of it the LLM | D56, D75 to D81 |
 | API (`app/api/`): chat, ingest (file or URL, queued), job status, delete, health; key `X-Internal-Key` | done, tested on a real book | D58, D59 |
 | Ingest worker (`app/worker.py`): takes the queued books from `data/jobs.db` and reads them | done, tested | D70 |
 | Docker (`Dockerfile`, `docker-compose.yml`): one image, services `api` and `worker` sharing `./data`, plus `qdrant` and `embed` (TEI) | done, tried on a real book and a real question | D71, D73 |

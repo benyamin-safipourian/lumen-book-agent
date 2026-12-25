@@ -38,6 +38,8 @@ eval/results/*
 !eval/results/agent-hybrid.json
 !eval/results/agent-prompt2.json
 !eval/results/agent-clarify.json
+!eval/results/agent-d78.json
+!eval/results/agent-qwen.json
 
 # Logs
 *.log

@@ -106,7 +106,7 @@ ASK = {"X-Ask": "1"}  # what the page sends; a web page from elsewhere cannot
 
 def fake_llm(*replies):
     queue = list(replies)
-    return lambda messages, tools: queue.pop(0)
+    return lambda messages, tools, timeout: queue.pop(0)
 
 
 @pytest.fixture
