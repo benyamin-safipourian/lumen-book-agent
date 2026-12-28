@@ -214,3 +214,7 @@ a scan (no text layer) is refused; a warning says when the words look garbled, s
 
 - Commit and push only with the owner's permission. So far all commits are local only.
 - Decisions are taken step by step with the owner and recorded in the decision table. Do not pick between options silently.
+
+## License
+
+The code is under the [MIT License](LICENSE). It covers our code, tests and documents only. The sample books in `SAMPLE/` are the property of Khoshkhan Publishing and are not under MIT. The tokenizer files in `models/e5-small/` come from `intfloat/multilingual-e5-small` (MIT).
