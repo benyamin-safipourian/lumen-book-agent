@@ -4,6 +4,8 @@ A study-assistant agent for the Persian textbooks of Khoshkhan Publishing (a cou
 
 A student asks a question about one specific book. The agent answers only from that book and names the source page.
 
+![A question about a textbook, answered with page citations](docs/demo.png)
+
 ## Quick start
 
 ```bash
@@ -30,6 +32,27 @@ It also needs Xpdf's `pdftotext`, not Poppler's (see Running). Docker, hybrid se
 | Docker (`Dockerfile`, `docker-compose.yml`): one image, services `api` and `worker` sharing `./data`, plus `qdrant` and `embed` (TEI) | done, tried on a real book and a real question |
 | Evaluation (`eval/`): 53 fixed questions with labelled right passages; search scores without any LLM | baseline taken (BM25: Hit@6 0.85, MRR 0.71) |
 | LangGraph graph around the agent; deployment on a server | not started |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    subgraph Ingest
+        PDF[Textbook PDF] --> API1[API: upload] --> Q[(Job queue)] --> W[Worker: Docling + pdftotext]
+        W --> C[Clean and chunk]
+    end
+    C --> B[(SQLite FTS5: BM25)]
+    C --> E[e5 embeddings] --> V[(Qdrant)]
+    subgraph Ask
+        S[Student question] --> A[Agent loop: LLM with tools]
+        A -->|search_book| F[Rank fusion]
+        A -->|ask_student / off_topic| R[Reply]
+        F --> A
+        A --> R2[Answer with page citations]
+    end
+    B --> F
+    V --> F
+```
 
 ## Data flow
 
