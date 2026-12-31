@@ -1,5 +1,7 @@
 # lumen-book-agent
 
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?logo=python&logoColor=white) ![API](https://img.shields.io/badge/API-FastAPI-009688?logo=fastapi&logoColor=white) ![Vector_DB](https://img.shields.io/badge/Vector_DB-Qdrant-DC244C) ![License](https://img.shields.io/badge/License-MIT-green)
+
 A study-assistant agent for the Persian textbooks of Khoshkhan Publishing (a course project of the lumen team, Iran University of Science and Technology).
 
 A student asks a question about one specific book. The agent answers only from that book and names the source page.
