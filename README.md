@@ -36,7 +36,7 @@ It also needs Xpdf's `pdftotext`, not Poppler's (see Running). Docker, hybrid se
 ## Architecture
 
 ```mermaid
-flowchart LR
+flowchart TB
     subgraph Ingest
         PDF[Textbook PDF] --> API1[API: upload] --> Q[(Job queue)] --> W[Worker: Docling + pdftotext]
         W --> C[Clean and chunk]
