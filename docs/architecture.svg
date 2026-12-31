@@ -1,0 +1,48 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 540" width="960" height="540" font-family="Segoe UI, Ubuntu, Helvetica, Arial, sans-serif">
+<defs><marker id="a" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#7d8590"/></marker></defs>
+<rect width="960" height="540" rx="16" fill="#0d1117"/>
+<text x="40" y="44" font-size="13" fill="#388bfd" font-weight="700" text-anchor="start">INGEST</text>
+<rect x="40" y="62" width="190" height="72" rx="12" fill="#161b22" stroke="#388bfd" stroke-width="1.5"/>
+<text x="135.0" y="93" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">Textbook PDF</text>
+<text x="135.0" y="115" font-size="12" fill="#8b949e" font-weight="400" text-anchor="middle">upload or URL</text>
+<rect x="270" y="62" width="190" height="72" rx="12" fill="#161b22" stroke="#388bfd" stroke-width="1.5"/>
+<text x="365.0" y="93" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">Job queue</text>
+<text x="365.0" y="115" font-size="12" fill="#8b949e" font-weight="400" text-anchor="middle">API + SQLite</text>
+<rect x="500" y="62" width="190" height="72" rx="12" fill="#161b22" stroke="#388bfd" stroke-width="1.5"/>
+<text x="595.0" y="93" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">Worker</text>
+<text x="595.0" y="115" font-size="12" fill="#8b949e" font-weight="400" text-anchor="middle">Docling + pdftotext</text>
+<rect x="730" y="62" width="190" height="72" rx="12" fill="#161b22" stroke="#388bfd" stroke-width="1.5"/>
+<text x="825.0" y="93" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">Clean and chunk</text>
+<text x="825.0" y="115" font-size="12" fill="#8b949e" font-weight="400" text-anchor="middle">Persian text pipeline</text>
+<path d="M230 98H270" fill="none" stroke="#7d8590" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M460 98H500" fill="none" stroke="#7d8590" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M690 98H730" fill="none" stroke="#7d8590" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="40" y="214" font-size="13" fill="#a371f7" font-weight="700" text-anchor="start">INDEX</text>
+<rect x="270" y="232" width="190" height="72" rx="12" fill="#161b22" stroke="#a371f7" stroke-width="1.5"/>
+<text x="365.0" y="263" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">SQLite FTS5</text>
+<text x="365.0" y="285" font-size="12" fill="#8b949e" font-weight="400" text-anchor="middle">BM25 keywords</text>
+<rect x="500" y="232" width="190" height="72" rx="12" fill="#161b22" stroke="#a371f7" stroke-width="1.5"/>
+<text x="595.0" y="263" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">Qdrant</text>
+<text x="595.0" y="285" font-size="12" fill="#8b949e" font-weight="400" text-anchor="middle">e5 vectors</text>
+<path d="M825 134V176Q825 188 813 188H377Q365 188 365 200V232" fill="none" stroke="#7d8590" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M595 188V232" fill="none" stroke="#7d8590" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="40" y="384" font-size="13" fill="#3fb950" font-weight="700" text-anchor="start">ASK</text>
+<rect x="40" y="402" width="190" height="72" rx="12" fill="#161b22" stroke="#3fb950" stroke-width="1.5"/>
+<text x="135.0" y="433" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">Student question</text>
+<text x="135.0" y="455" font-size="12" fill="#8b949e" font-weight="400" text-anchor="middle">about one book</text>
+<rect x="270" y="402" width="190" height="72" rx="12" fill="#161b22" stroke="#3fb950" stroke-width="1.5"/>
+<text x="365.0" y="433" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">Agent</text>
+<text x="365.0" y="455" font-size="12" fill="#8b949e" font-weight="400" text-anchor="middle">LLM with tools</text>
+<rect x="500" y="402" width="190" height="72" rx="12" fill="#161b22" stroke="#3fb950" stroke-width="1.5"/>
+<text x="595.0" y="433" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">Hybrid search</text>
+<text x="595.0" y="455" font-size="12" fill="#8b949e" font-weight="400" text-anchor="middle">rank fusion</text>
+<rect x="730" y="402" width="190" height="72" rx="12" fill="#161b22" stroke="#3fb950" stroke-width="1.5"/>
+<text x="825.0" y="433" font-size="16" fill="#e6edf3" font-weight="600" text-anchor="middle">Answer</text>
+<text x="825.0" y="455" font-size="12" fill="#8b949e" font-weight="400" text-anchor="middle">with page citations</text>
+<path d="M230 438H270" fill="none" stroke="#7d8590" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M460 438H500" fill="none" stroke="#7d8590" stroke-width="1.6" marker-end="url(#a)" marker-start="url(#a)"/>
+<path d="M365 304V340Q365 352 377 352H548Q560 352 560 364V402" fill="none" stroke="#7d8590" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M595 304V402" fill="none" stroke="#7d8590" stroke-width="1.6" marker-end="url(#a)"/>
+<path d="M365 474V496Q365 508 377 508H813Q825 508 825 496V474" fill="none" stroke="#7d8590" stroke-width="1.6" marker-end="url(#a)"/>
+<text x="595" y="528" font-size="12" fill="#8b949e" font-weight="400" text-anchor="middle">answers from the book's sources only</text>
+</svg>

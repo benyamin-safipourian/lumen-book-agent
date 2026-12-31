@@ -35,24 +35,7 @@ It also needs Xpdf's `pdftotext`, not Poppler's (see Running). Docker, hybrid se
 
 ## Architecture
 
-```mermaid
-flowchart TB
-    subgraph Ingest
-        PDF[Textbook PDF] --> API1[API: upload] --> Q[(Job queue)] --> W[Worker: Docling + pdftotext]
-        W --> C[Clean and chunk]
-    end
-    C --> B[(SQLite FTS5: BM25)]
-    C --> E[e5 embeddings] --> V[(Qdrant)]
-    subgraph Ask
-        S[Student question] --> A[Agent loop: LLM with tools]
-        A -->|search_book| F[Rank fusion]
-        A -->|ask_student / off_topic| R[Reply]
-        F --> A
-        A --> R2[Answer with page citations]
-    end
-    B --> F
-    V --> F
-```
+![Architecture: ingest, index and ask](docs/architecture.svg)
 
 ## Data flow
 
